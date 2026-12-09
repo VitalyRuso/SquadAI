@@ -1,73 +1,138 @@
-# SquadAI
+<div align="center">
+
+# 🧠 SquadAI
 
 **One assistant. A whole squad behind it.**
 
-A private, distributed AI workspace for a group of friends. Three gaming PCs and a laptop provide inference; an always-on Raspberry Pi coordinates jobs, accounts, power policies and agents. Users interact through a single mobile-friendly chat, without managing models or GPUs.
+*A private, distributed AI workspace for a group of friends — three gaming PCs and a laptop provide compute, while an always-on Raspberry Pi coordinates jobs, accounts, power policies, and specialized agents.*
 
-**Status: foundation / pre-alpha.** The previous LAN chat MVP is preserved in [`prototype/`](prototype/README.md) for experiments. It is not the final multi-user architecture and must not be exposed publicly. The specifications below describe proposed behavior, not implemented features.
+![Status](https://img.shields.io/badge/Status-Foundation_%2F_Pre--Alpha-orange?style=flat-square)
+![Cluster](https://img.shields.io/badge/Cluster_VRAM-52_GB_(4_GPU_Nodes)-76b900?style=flat-square)
+![Engineering](https://img.shields.io/badge/Engineering-English--First-lightgrey?style=flat-square)
+![UI Locales](https://img.shields.io/badge/UI-EN_%7C_ES_%7C_RU-blueviolet?style=flat-square)
+![CI](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat-square)
 
-## Product
+</div>
 
-- General chat with streaming, history and automatic model selection.
-- Legal Pro: Spanish legal case analysis, dated official sources and citation verification.
-- Math Pro: tool-backed solutions, tutoring, symbolic/numerical checks and explicit verification scope.
-- Developer Studio: repository-aware coding, reviewed patches, isolated tests and a local companion on the user's own computer.
-- Document Studio and Vision: analyze uploads, create downloadable documents, understand photographs and screenshots.
-- Image Studio: route requests to curated ComfyUI workflows for generation and editing.
-- Research: source-backed web search and optional explicitly selected Tor transport, without anonymity guarantees.
-- Automations: durable scheduled jobs and notifications, subject to resource and permission limits.
+---
 
-## Start here
+> [!NOTE]
+> **Project Status: Foundation / Pre-Alpha.**  
+> The specifications in `docs/` and `contracts/` define the target multi-user architecture, not yet the full production runtime. The initial single-room LAN chat MVP is preserved in [`prototype/`](./prototype) for isolated experiments and must not be exposed publicly.
 
+## ✨ Product Capabilities
+
+Users interact through a single mobile-friendly chat (PWA) and desktop companion—without managing models, prompts, MCP servers, or GPU availability.
+
+| Module | Capabilities & Tooling | Verification & Guarantees |
+| :--- | :--- | :--- |
+| **💬 General Chat** | Streaming responses, persistent history, and automatic model selection (`FAST` / `SMART` / `DEEP`). | Context-compressed routing; answers automatically follow the user's language. |
+| **⚖️ Legal Pro** | Spanish legal case analysis (*casos prácticos*), dated official sources, and statutory lookup. | Grounded in **BOE**, **CENDOJ**, and **EUR-Lex** with mandatory citation verification. |
+| **📐 Math Pro** | Tool-backed solving, step-by-step tutoring, symbolic/numerical checks, and photo formula recognition. | Verified via **SymPy**, **NumPy**, **SciPy**, and **Z3** with explicit verification scope. |
+| **💻 Developer Studio** | Repository-aware coding, reviewed multi-file patches, isolated tests, and local companion execution. | Sandboxed to approved local workspaces; requires user review before applying changes. |
+| **📄 Document & Vision** | Upload analysis, photograph/screenshot understanding, and generation of downloadable `.docx`, `.xlsx`, `.pptx`, and `.pdf` files. | Strict per-user file isolation; zero cross-user file visibility. |
+| **🎨 Image Studio** | Natural-language image generation and editing routed to curated **ComfyUI** workflows. | Automated prompt construction and workflow matching without exposing raw sampler parameters. |
+| **🔎 Research** | Source-backed web search plus an explicitly selected **Private Search** mode over isolated **Tor** transport. | Fail-closed Tor routing (never falls back to clearnet silently); no anonymity guarantees. |
+| **⏱️ Automations** | Durable scheduled background jobs, study drills, and mobile notifications. | Governed by resource quotas, owner power policies, and explicit action permissions. |
+
+---
+
+## ⚡ Cluster Hardware & Compute Topology
+
+Independent inference jobs are scheduled across four heterogeneous GPU nodes over a private encrypted mesh (**Tailscale**), coordinated by a 24/7 **Raspberry Pi** gateway.
+
+| Node | Owner | Hardware | VRAM / RAM | Role |
+| :--- | :--- | :--- | :--- | :--- |
+| **Gateway (24/7)** | Vitaly | Raspberry Pi | Always-On | Auth, API gateway, durable job queue, scheduler, WoL coordinator |
+| **Node 01** | Vitaly | Ryzen 7 7800X3D · **RX 9070 XT** | 16 GB VRAM · 32 GB DDR5 | Heavy reasoning (`DEEP`), Legal Pro, Math Pro, ComfyUI workflows |
+| **Node 02** | Friend #1 | **RTX 5070 Ti** | 16 GB VRAM | High-speed CUDA inference, Developer Studio, parallel chat slots |
+| **Node 03** | Friend #2 | **RX 6950 XT** | 16 GB VRAM | Everyday chat (`SMART`), specialized agents, document workloads |
+| **Node 04** | Vitaly (Laptop) | Core i7 9th Gen · **GTX 1650** | 4 GB VRAM | Lightweight routing (`FAST`), classification, summarization, fallback |
+
+> [!IMPORTANT]
+> **52 GB Total Cluster VRAM** represents distributed capacity across independent machines—each inference job executes on a single compatible GPU rather than pooling VRAM across WAN links.
+
+---
+
+## 🛡️ Non-Negotiable Engineering Rules
+
+1. **Owner Priority:** The owner of each GPU always has priority. Gaming detection or manual **Gaming Mode** immediately blocks new assignments.
+2. **Zero Silent Job Loss:** Every job is persisted with explicit states (`QUEUED` → `WAITING_FOR_GPU` → `WAKING_NODE` → `LOADING_MODEL` → `RUNNING` → `VERIFYING` → `COMPLETED`).
+3. **Consent-Based Power Control:** Never wake (Wake-on-LAN) or sleep a device outside its owner's explicit policy.
+4. **Strict Data Isolation:** Never expose a user's chats, memory, uploaded files, or local workspaces to another user.
+5. **Evidence-Backed Verification:** Never mark a legal citation or mathematical solution as verified without programmatic or source-backed proof.
+6. **Keep the Pi Lightweight:** All heavy LLM inference, embeddings, and image workflows run on GPU nodes—never on the Raspberry Pi.
+7. **English-First, Multilingual UI:** English is the canonical engineering language for code, documentation, logs, API contracts, agent prompts, and GitHub collaboration. The client UI supports **English (`en`)**, **Spanish (`es`)**, and **Russian (`ru`)** from the first user-facing release, while assistant responses follow the user's selected or detected message language.
+
+---
+
+## 📚 Start Here — Architecture & Engineering Preview
+
+### Core Specifications
 | Document | Purpose |
-| --- | --- |
-| [Architecture](docs/ARCHITECTURE.md) | Components, queue, power, network and security |
-| [Localization](docs/LOCALIZATION.md) | English-first engineering and multilingual client requirements |
-| [Agent specifications](docs/AGENTS.md) | Behavior, tools and quality gates |
-| [Roadmap](docs/ROADMAP.md) | Milestones, acceptance tests and team responsibilities |
-| [Hardware inventory](configs/hardware.example.yaml) | Confirmed devices and measurements still needed |
-| [Team meeting](docs/TEAM-MEETING.md) | Questions and decisions for the first meeting |
-| [Contributing](CONTRIBUTING.md) | Branches, pull requests and engineering rules |
+| :--- | :--- |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | System components, durable queue, power/WoL policies, network topology, and security |
+| [`docs/LOCALIZATION.md`](./docs/LOCALIZATION.md) | English-first engineering rules and trilingual (`en` / `es` / `ru`) client requirements |
+| [`docs/AGENTS.md`](./docs/AGENTS.md) | Agent specifications, MCP tools, reasoning tiers, and verification quality gates |
+| [`docs/ROADMAP.md`](./docs/ROADMAP.md) | Development milestones, acceptance tests, and team responsibilities |
+| [`configs/hardware.example.yaml`](./configs/hardware.example.yaml) | Confirmed hardware inventory, capabilities, and remaining measurements needed |
+| [`docs/TEAM-MEETING.md`](./docs/TEAM-MEETING.md) | Agenda, hardware checklist, and architectural decisions for the founding team |
+| [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Branches, pull requests, commit standards, and engineering rules |
 
-## Non-negotiable rules
+### Engineering Preview Assets
+| Asset | Path | Purpose |
+| :--- | :--- | :--- |
+| **Product Brief** | `docs/` | Daily user journeys and 10–15 user pilot metrics |
+| **Worker & Fencing Protocol** | [`contracts/`](./contracts) | Proposed worker/job API contracts and fencing rules |
+| **Architecture Decisions** | `docs/` | Three proposed Architecture Decision Records (ADRs) |
+| **Engineering Backlog** | [`tools/seed_issues.py`](./tools/seed_issues.py) | 17 prioritized issue candidates for GitHub Issues |
+| **Benchmark Plan** | `docs/` | Reproducible hardware throughput and agent accuracy evaluation |
+| **Security Policy** | [`SECURITY.md`](./SECURITY.md) | Trust model, isolation boundaries, and release blockers |
+| **Interactive Concept Demo** | [`demo/`](./demo) | Local trilingual (`EN` / `ES` / `RU`) UX concept with simulated cluster capacity |
+| **Changelog** | [`CHANGELOG.md`](./CHANGELOG.md) | Foundation milestones, changes, and verification status |
 
-The owner of each GPU has priority. Never silently lose a job. Never wake or sleep a device without its owner's policy. Never expose a user's files to another user. Never claim a result is verified without evidence. Keep the Pi lightweight. English is the canonical engineering language for code, documentation, logs, API contracts, agent prompts and GitHub collaboration. The application supports English, Spanish and Russian interface translations from the first user-facing release. Assistant responses follow the selected response language or the detected message language. See [Localization](docs/LOCALIZATION.md).
+---
 
-## Try the old prototype
+## 🚀 Quick Start: Concept Demo, Simulation & Checks
 
-See [prototype instructions](prototype/README.md). Run only on an isolated trusted LAN or private VPN. It does not implement the planned accounts, durable scheduler, distributed worker protocol, power management, agents or mobile notifications. Do not treat its existing tests as validation of the new architecture.
+You can run the trilingual UI concept demo, scheduler simulation, and repository validation checks locally with **no GPU required**:
 
-## Repository
-
-Proposed upstream: `VitalyRuso/SquadAI`. Private until the contributors decide otherwise. No project license selected yet; do not assume public redistribution rights for models, data or third-party workflows.
-
-## Engineering preview
-
-| Asset | Purpose |
-| --- | --- |
-| [Product brief](docs/PRODUCT.md) | Daily user journeys and pilot metrics |
-| [Protocol](docs/PROTOCOL.md) | Proposed worker/job API and fencing contract |
-| [Architecture decisions](docs/adr/) | Three proposed ADRs |
-| [Backlog](docs/BACKLOG.md) | 17 prioritized issue candidates |
-| [Benchmark plan](docs/BENCHMARKS.md) | Reproducible hardware and agent evaluation |
-| [Security policy](SECURITY.md) | Trust model and release blockers |
-| [Interactive demo](demo/README.md) | Local, trilingual UX concept with simulated capacity |
-| [Changelog](CHANGELOG.md) | Foundation changes and status |
-
-Run the concept demo locally:
-
-```sh
+```bash
+# 1. Launch the local trilingual UX concept demo (open [http://127.0.0.1:8765](http://127.0.0.1:8765))
 python -m http.server 8765 --bind 127.0.0.1 --directory demo
-```
 
-Open http://127.0.0.1:8765. No GPU required. Run the independent scheduler simulation and foundation checks:
-
-```sh
+# 2. Run the independent cluster scheduler simulation
 python tools/cluster_sim.py
+
+# 3. Run automated foundation & prototype unit tests
 python -m unittest discover -s tests -v
+
+# 4. Run repository structure & contract consistency checks
 python tools/check_repo.py
 ```
 
-GitHub Actions is configured to run foundation checks and the legacy prototype test suite on pushes and pull requests. The first remote run is not yet verified. Neither the demo nor the simulation is the production scheduler.
+> [!TIP]
+> **Seeding the GitHub Backlog (Optional):**  
+> Preview the 17 prioritized engineering issues before creating them:
+> ```bash
+> python tools/seed_issues.py --repo VitalyRuso/SquadAI
+> # Add --apply (with authenticated GitHub CLI) to create missing issues
+> ```
 
-Optional: preview backlog issues with `python tools/seed_issues.py --repo VitalyRuso/SquadAI`. If GitHub CLI is installed and authenticated, add `--apply` to create missing issues. Review candidates before applying; existing exact-title matches are skipped. The script does not assign collaborators or create milestones.
+*Note: GitHub Actions CI is configured to run foundation checks and the legacy prototype test suite automatically on every push and pull request. Neither `demo/` nor `tools/cluster_sim.py` represents the final production scheduler.*
+
+---
+
+## 🧪 Legacy Prototype (`prototype/`)
+
+> [!WARNING]
+> Run [`prototype/`](./prototype) **only** inside an isolated trusted LAN or encrypted Tailscale VPN. It does not implement user accounts, durable job scheduling, distributed worker fencing, Wake-on-LAN, agents, or mobile notifications. Keep Uvicorn configured with **1 worker process** (in-memory GPU reservations).
+
+See [`prototype/README.md`](./prototype/README.md) for Raspberry Pi `systemd` and Windows GPU worker setup instructions.
+
+---
+
+## 📜 Repository & Licensing
+
+* **Upstream:** [`VitalyRuso/SquadAI`](https://github.com/VitalyRuso/SquadAI) (contributors should confirm whether to keep the repository public or switch to private during foundation development).
+* **License:** No open-source license has been selected yet. Do not assume public redistribution rights for bundled models, datasets, configurations, or third-party ComfyUI workflows.
