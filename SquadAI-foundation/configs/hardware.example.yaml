@@ -1,0 +1,43 @@
+# Inventory only; not a runtime configuration. Unknown values remain null.
+cluster:
+  target_users: 10
+  homes: multiple
+  total_nominal_vram_gb: 52
+  gateway:
+    device: Raspberry Pi
+    model: null
+    ram_gb: null
+    storage: null
+  nodes:
+    - id: vitaly-main
+      gpu: AMD Radeon RX 9070 XT
+      vram_gb: 16
+      cpu: AMD Ryzen 7 7800X3D
+      ram_gb: 32
+      ram_speed_mt_s: 6000
+      ram_cas_latency: 32
+      wake_validated: false
+    - id: friend-nvidia
+      gpu: NVIDIA GeForce RTX 5070 Ti
+      vram_gb: 16
+      cpu: null
+      ram_gb: null
+      wake_validated: false
+    - id: friend-amd
+      gpu: AMD Radeon RX 6950 XT
+      vram_gb: 16
+      cpu: null
+      ram_gb: null
+      wake_validated: false
+    - id: vitaly-laptop
+      device: HP Pavilion Gaming 15
+      gpu: NVIDIA GeForce GTX 1650
+      vram_gb: 4
+      cpu: Intel Core i7 9th generation
+      ram_gb: null
+      wake_validated: false
+  clients:
+    - device: POCO X6 Pro
+      role: PWA client and optional experimental local wake relay
+# VRAM values are nominal GPU specifications; verify on each machine.
+# No automatic power operation is authorized by this example.

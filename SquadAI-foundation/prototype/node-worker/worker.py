@@ -1,0 +1,222 @@
+"""Windows GPU worker: detect gaming activity and advertise an inference server."""
+
+import argparse
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+import psutil
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+GAME_PROCESSES = {
+    "cs2.exe", "valorant-win64-shipping.exe", "fortniteclient-win64-shipping.exe",
+    "r5apex.exe", "overwatch.exe", "cod.exe", "gta5.exe", "gta5_enhanced.exe",
+    "rdr2.exe", "cyberpunk2077.exe", "eldenring.exe", "helldivers2.exe",
+    "league of legends.exe", "dota2.exe", "bf2042.exe", "bf6.exe", "pubg.exe",
+    "tslgame.exe", "minecraft.windows.exe", "rocketleague.exe", "starfield.exe",
+    "destiny2.exe", "rainbowsix.exe", "worldofwarcraft.exe", "wow.exe",
+}
+HEARTBEAT_SECONDS = 10
+log = logging.getLogger("squadai.worker")
+
+
+def command_output(args, timeout=3):
+    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=timeout, check=True,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+
+
+def nvidia_usage():
+    binary = shutil.which("nvidia-smi")
+    if not binary:
+        candidate = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe"
+        if candidate.is_file():
+            binary = str(candidate)
+    if not binary:
+        return None
+    args = [binary, "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"]
+    if os.getenv("GPU_INDEX", "").strip():
+        args += ["--id=" + os.environ["GPU_INDEX"].strip()]
+    try:
+        values = [float(line.strip()) for line in command_output(args, 2).splitlines() if line.strip()]
+        return max(values) if values else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def windows_gpu_usage():
+    """Aggregate per-process engine counters, without double-counting parallel engines."""
+    if os.name != "nt":
+        return None
+    script = ("$ErrorActionPreference='Stop'; Get-CimInstance "
+              "-ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | "
+              "Select-Object Name,UtilizationPercentage | ConvertTo-Json -Compress")
+    try:
+        raw = command_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], 3)
+        rows = json.loads(raw)
+        if isinstance(rows, dict):
+            rows = [rows]
+        engines = {}
+        for row in rows:
+            name = row["Name"].lower()
+            match = re.search(r"(luid_.+?_phys_\d+_eng_\d+)_engtype_(.+)$", name)
+            if not match or not any(kind in match[2] for kind in ("3d", "compute", "graphics")):
+                continue
+            engines[match[1]] = engines.get(match[1], 0) + float(row["UtilizationPercentage"])
+        return min(100.0, max(engines.values(), default=0.0)) if rows else None
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def running_game(game_names):
+    try:
+        for process in psutil.process_iter(["name"], ad_value=None):
+            try:
+                if (process.info.get("name") or "").lower() in game_names:
+                    return True
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        return False
+    except (psutil.Error, OSError):
+        return None
+
+
+def auto_status(game_names, threshold):
+    game = running_game(game_names)
+    if game is True:
+        return "in_game", "Game process detected"
+    usage = nvidia_usage()
+    if usage is None:
+        usage = windows_gpu_usage()
+    if usage is not None:
+        return ("in_game" if usage > threshold else "online"), f"GPU utilization: {usage:.1f}%"
+    if game is False:
+        return "online", "GPU metrics unavailable; using game-process detection"
+    return "in_game", "GPU and process detection unavailable; withholding GPU"
+
+
+def required(name):
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise ValueError(f"{name} must be configured.")
+    return value
+
+
+def origin(value, name):
+    try:
+        url = urlsplit(value)
+        if (url.scheme not in {"http", "https"} or not url.hostname or url.username is not None
+                or url.password is not None or url.query or url.fragment or url.path not in {"", "/"}
+                or (url.port is not None and url.port == 0)):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"{name} must be an HTTP(S) origin without a path.") from None
+    return value.rstrip("/")
+
+
+class Worker:
+    def __init__(self, mode):
+        self.gateway = origin(required("GATEWAY_URL"), "GATEWAY_URL")
+        self.node_id = required("NODE_ID")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", self.node_id):
+            raise ValueError("NODE_ID must contain only letters, numbers, underscores, dots or hyphens.")
+        self.name = required("NODE_NAME")
+        self.gpu = required("GPU_MODEL")
+        self.local_url = origin(required("LOCAL_LLM_URL"), "LOCAL_LLM_URL")
+        self.endpoint = origin(os.getenv("NODE_ENDPOINT_URL", "").strip() or self.local_url, "NODE_ENDPOINT_URL")
+        if urlsplit(self.endpoint).hostname in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "::"}:
+            raise ValueError("NODE_ENDPOINT_URL must be reachable from the gateway, not a local-only address.")
+        self.token = required("AUTH_TOKEN")
+        self.threshold = float(os.getenv("GPU_THRESHOLD", "35"))
+        if not 0 <= self.threshold <= 100:
+            raise ValueError("GPU_THRESHOLD must be between 0 and 100.")
+        self.game_names = GAME_PROCESSES | {name.strip().lower() for name in os.getenv("GAME_PROCESSES", "").split(",") if name.strip()}
+        self.mode = mode
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.stop = threading.Event()
+        self.last = None
+
+    def set_mode(self, mode):
+        with self.lock:
+            self.mode = mode
+            self.wake.set()
+        log.info("Mode set to %s.", mode)
+
+    def console(self):
+        while not self.stop.is_set():
+            try:
+                command = input().strip().lower()
+            except (EOFError, OSError):
+                return
+            if command in {"online", "in_game", "auto"}:
+                self.set_mode(command)
+            elif command in {"quit", "exit"}:
+                self.stop.set()
+                self.wake.set()
+                return
+            elif command == "status":
+                with self.lock:
+                    log.info("Mode: %s; last detected status: %s.", self.mode, self.last or "unknown")
+            elif command:
+                log.info("Commands: online, in_game, auto, status, quit.")
+
+    def run(self):
+        threading.Thread(target=self.console, name="worker-console", daemon=True).start()
+        log.info("Worker %s started. Commands: online, in_game, auto, status, quit.", self.node_id)
+        with httpx.Client(timeout=httpx.Timeout(4, connect=2), trust_env=False,
+                          follow_redirects=False, headers={"Authorization": f"Bearer {self.token}"}) as client:
+            try:
+                while not self.stop.is_set():
+                    started = time.monotonic()
+                    with self.lock:
+                        self.wake.clear()
+                        mode = self.mode
+                    status, reason = auto_status(self.game_names, self.threshold) if mode == "auto" else (mode, "Manual override")
+                    with self.lock:
+                        # A console command arriving during detection takes precedence immediately.
+                        if self.mode != mode:
+                            continue
+                        self.last = status
+                    payload = {"node_id": self.node_id, "name": self.name, "gpu_model": self.gpu,
+                               "endpoint_url": self.endpoint, "status": status}
+                    try:
+                        response = client.post(self.gateway + "/api/nodes/heartbeat", json=payload)
+                        response.raise_for_status()
+                        log.info("Heartbeat accepted: %s (%s).", status, reason)
+                    except httpx.HTTPStatusError as exc:
+                        log.warning("Heartbeat rejected with HTTP %s. Check the token and allowed endpoint IP.", exc.response.status_code)
+                    except httpx.RequestError as exc:
+                        log.warning("Gateway unreachable (%s); retrying.", type(exc).__name__)
+                    self.wake.wait(max(0, HEARTBEAT_SECONDS - (time.monotonic() - started)))
+            except KeyboardInterrupt:
+                self.stop.set()
+            finally:
+                log.info("Worker stopped. The gateway will mark this node offline after 30 seconds without heartbeats.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="SquadAI Windows GPU worker")
+    parser.add_argument("--env", type=Path, default=ROOT / ".env", help="Path to the worker environment file")
+    parser.add_argument("--mode", choices=["auto", "online", "in_game"], default="auto", help="Initial availability mode")
+    args = parser.parse_args()
+    load_dotenv(args.env)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        Worker(args.mode).run()
+    except ValueError as exc:
+        log.error("Configuration error: %s", exc)
+        raise SystemExit(2) from None
+
+
+if __name__ == "__main__":
+    main()

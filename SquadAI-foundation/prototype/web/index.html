@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>SquadAI — Local AI cluster</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">S</span><strong>SquadAI</strong><span class="version">v0.1</span></div>
+    <div class="cluster"><span class="cluster-label">GPU cluster</span><div id="nodes" class="nodes" aria-label="GPU cluster status"><span class="muted">Connecting…</span></div></div>
+    <button id="lock" type="button" class="quiet" title="Clear access token" hidden>Lock</button>
+  </header>
+  <div class="workspace">
+    <aside id="sidebar" class="sidebar" aria-label="Chat history">
+      <button id="new-chat" class="new-chat" type="button"><span aria-hidden="true">＋</span> New Chat</button>
+      <h2>Recent chats</h2>
+      <nav id="chats" aria-label="Recent chats"></nav>
+      <div class="sidebar-footer"><span class="local-dot"></span> Local network <span>·</span> SQLite history</div>
+    </aside>
+    <main class="main">
+      <div class="chat-header"><button id="menu" class="quiet mobile-menu" type="button" aria-label="Toggle chat history" aria-expanded="false">☰</button><h1 id="chat-title">New chat</h1><span class="muted header-label">Distributed inference</span></div>
+      <div id="feed" class="feed" role="log" aria-label="Conversation" aria-live="polite"></div>
+      <div class="composer-area">
+        <p id="notice" class="notice" role="status" hidden></p>
+        <div id="retry-area" class="retry-area" hidden><span>Last message is awaiting a reply.</span><button id="retry" type="button" class="quiet">Retry reply</button></div>
+        <form id="composer" class="composer">
+          <label for="prompt" class="sr-only">Message</label>
+          <textarea id="prompt" rows="2" maxlength="32000" placeholder="Message SquadAI…" required></textarea>
+          <button id="send" class="send" type="submit" aria-label="Send message">↑</button>
+        </form>
+        <div class="composer-hint">Enter to send · Shift + Enter for a new line <span>Replies stay on your local cluster.</span></div>
+      </div>
+    </main>
+  </div>
+  <dialog id="auth-dialog" aria-labelledby="auth-title">
+    <form id="auth-form">
+      <h2 id="auth-title">Unlock SquadAI</h2>
+      <p>Enter the chat access token configured on your gateway.</p>
+      <label for="token">Access token</label>
+      <input id="token" type="password" autocomplete="off" required>
+      <p id="auth-error" class="notice" role="alert" hidden></p>
+      <button type="submit" class="new-chat">Unlock</button>
+    </form>
+  </dialog>
+</body>
+</html>

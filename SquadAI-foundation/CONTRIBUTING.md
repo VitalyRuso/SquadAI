@@ -1,0 +1,3 @@
+# Contributing
+
+Use a private repository and invite collaborators individually. Branch from main (`feat/worker-registry`, `fix/job-lease`), link an issue, add tests, open a pull request and request review. Avoid direct pushes to main. Use small commits with English messages. Document architecture changes and migrations. Never commit secrets, user files, IP/MAC inventories, model weights, database files or generated artifacts. Review dependency and model licenses before redistribution. No production claims without measured acceptance tests. Start with the roadmap; the prototype is experimental and can be replaced incrementally.
