@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SquadAI Job Event v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job_id", "sequence", "state", "reason", "created_at"],
+  "properties": {
+    "job_id": {"type": "string", "minLength": 1},
+    "sequence": {"type": "integer", "minimum": 1},
+    "state": {"enum": ["queued", "waiting_for_capacity", "waking_node", "loading_model", "running", "verifying", "paused", "needs_approval", "completed", "failed", "cancelled"]},
+    "reason": {"enum": ["none", "busy", "gaming", "unavailable", "wake_denied", "wake_timeout", "missing_model", "tool_failure"]},
+    "created_at": {"type": "string", "format": "date-time"}
+  }
+}
