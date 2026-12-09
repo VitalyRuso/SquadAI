@@ -1,0 +1,144 @@
+{
+  "app": {
+    "title": "SquadAI",
+    "tagline": "One assistant. A whole squad behind it.",
+    "new_chat": "New Chat",
+    "welcome_title": "What are we doing today?",
+    "welcome_sub": "Tap a tool to start or just type below",
+    "input_placeholder": "Message SquadAI...",
+    "incognito_on": "Temporary chat (not saved)",
+    "incognito_off": "Save chat history",
+    "get_app": "Get App"
+  },
+  "cluster": {
+    "pill": "{available}/{total} GPUs",
+    "drawer_title": "Cluster & Power",
+    "drawer_sub": "Owner gaming always takes priority",
+    "status_online": "Online",
+    "status_in_game": "In Game",
+    "status_sleeping": "Sleeping",
+    "status_waking": "Waking...",
+    "wake_btn": "Wake (WoL)",
+    "queue_banner_gaming": "Gaming GPUs busy — fast tasks run on GTX 1650, heavy tasks queue.",
+    "queue_banner_sleeping": "Main GPUs sleeping — tap Wake or send to auto-queue."
+  },
+  "agents": {
+    "auto": {
+      "name": "Auto",
+      "sub": "Smart routing"
+    },
+    "legal_pro": {
+      "name": "Legal Pro",
+      "sub": "Spanish law"
+    },
+    "math_pro": {
+      "name": "Math Pro",
+      "sub": "Solve & verify"
+    },
+    "developer_studio": {
+      "name": "Code Studio",
+      "sub": "Build & edit"
+    },
+    "image_studio": {
+      "name": "Image Studio",
+      "sub": "Create & edit"
+    },
+    "documents": {
+      "name": "Documents",
+      "sub": "Read & create"
+    },
+    "research": {
+      "name": "Research",
+      "sub": "Web & Tor"
+    },
+    "automations": {
+      "name": "Automations",
+      "sub": "Scheduled jobs"
+    }
+  },
+  "starters": {
+    "auto": [
+      "Summarize my notes",
+      "Help me plan my week",
+      "Explain a complex topic"
+    ],
+    "legal_pro": [
+      "Analyze a dismissal case (BOE)",
+      "Check rental contract clauses",
+      "Explain appeal deadlines"
+    ],
+    "math_pro": [
+      "Solve & verify an integral",
+      "Check my step-by-step proof",
+      "Solve problem from photo"
+    ],
+    "developer_studio": [
+      "Create FastAPI auth module",
+      "Find bugs & run tests",
+      "Refactor selected folder"
+    ],
+    "image_studio": [
+      "Photorealistic night street shot",
+      "Edit background on photo",
+      "Upscale & restore image"
+    ],
+    "documents": [
+      "Summarize uploaded PDF",
+      "Generate a Word report (.docx)",
+      "Extract table to Excel (.xlsx)"
+    ],
+    "research": [
+      "Compare sources with citations",
+      "Private search via Tor",
+      "Latest docs summary"
+    ],
+    "automations": [
+      "Daily 20:00 math practice",
+      "Morning news & tasks digest",
+      "Remind me before deadlines"
+    ]
+  },
+  "composer": {
+    "plus_photo": "Photo / Camera",
+    "plus_doc": "Document (PDF, Word, Excel)",
+    "plus_code": "Code / Archive",
+    "plus_pc": "Give AI PC Control",
+    "ai_control_off": "Give AI Control",
+    "ai_control_on": "AI Control: ON",
+    "ai_control_tag": "AI Control",
+    "ai_control_banner": "🤖 AI has PC control (screen, mouse, commands)",
+    "ai_control_perms": "Permissions",
+    "ai_control_stop": "Stop",
+    "search_auto": "Auto Search",
+    "search_web": "Web Search",
+    "search_tor": "Private (Tor)",
+    "tor_badge": "Tor MCP isolated · Fail-closed",
+    "file_too_large": "File exceeds {max} MB limit",
+    "unsupported_format": "Unsupported format: .{ext}"
+  },
+  "pc_modal": {
+    "title": "PC Control (AI Computer Use)",
+    "desc": "Choose what actions the AI agent can perform on your computer via Desktop Companion.",
+    "status_connected": "Connected · D:\\Projects\\SquadAI",
+    "status_offline": "Companion Offline",
+    "toggle_label": "Give AI control in this chat",
+    "perm_screen": "Screen, mouse & keyboard control",
+    "perm_terminal": "Terminal & launch apps",
+    "perm_files": "Workspace files (D:\\Projects\\SquadAI)",
+    "save_btn": "Done"
+  },
+  "app_modal": {
+    "title": "Install SquadAI",
+    "tab_mobile": "Phone (PWA)",
+    "tab_desktop": "Windows PC",
+    "mobile_steps": "1. Open this link in Chrome (Android) or Safari (iOS).\n2. Tap Share / Menu → 'Add to Home Screen'.\n3. Launch SquadAI full-screen with camera & push support.",
+    "desktop_steps": "1. Download SquadAI Desktop Companion (.exe).\n2. Sign in with your invite token & pick an allowed folder.\n3. Code Studio can now create files & run tests on your PC.",
+    "download_btn": "Download Companion (v0.2)"
+  },
+  "chat": {
+    "change_agent": "Switch",
+    "verified_badge": "Verified",
+    "queued_notice": "Queued (position #{pos}) · Waiting for free GPU...",
+    "empty_history": "No chats yet"
+  }
+}

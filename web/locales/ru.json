@@ -1,0 +1,144 @@
+{
+  "app": {
+    "title": "SquadAI",
+    "tagline": "Один ассистент. Целый отряд за спиной.",
+    "new_chat": "Новый чат",
+    "welcome_title": "Что делаем сегодня?",
+    "welcome_sub": "Нажми на инструмент или просто напиши",
+    "input_placeholder": "Написать SquadAI...",
+    "incognito_on": "Временный чат (не сохраняется)",
+    "incognito_off": "Сохранять историю",
+    "get_app": "Скачать App"
+  },
+  "cluster": {
+    "pill": "{available}/{total} GPU",
+    "drawer_title": "Кластер и питание",
+    "drawer_sub": "Игры владельца ПК всегда в приоритете",
+    "status_online": "Онлайн",
+    "status_in_game": "В игре",
+    "status_sleeping": "Спит",
+    "status_waking": "Пробуждение...",
+    "wake_btn": "Разбудить (WoL)",
+    "queue_banner_gaming": "Игровые GPU заняты — лёгкие задачи идут на GTX 1650, тяжёлые в очередь.",
+    "queue_banner_sleeping": "Основные GPU спят — нажми Разбудить или отправь запрос в очередь."
+  },
+  "agents": {
+    "auto": {
+      "name": "Авто",
+      "sub": "Умный подбор"
+    },
+    "legal_pro": {
+      "name": "Legal Pro",
+      "sub": "Право Испании"
+    },
+    "math_pro": {
+      "name": "Math Pro",
+      "sub": "Решение и проверка"
+    },
+    "developer_studio": {
+      "name": "Code Studio",
+      "sub": "Код и проекты"
+    },
+    "image_studio": {
+      "name": "Image Studio",
+      "sub": "Фото и генерация"
+    },
+    "documents": {
+      "name": "Документы",
+      "sub": "Чтение и создание"
+    },
+    "research": {
+      "name": "Поиск",
+      "sub": "Сеть и Tor"
+    },
+    "automations": {
+      "name": "Автозадачи",
+      "sub": "По расписанию"
+    }
+  },
+  "starters": {
+    "auto": [
+      "Сделай выжимку из конспекта",
+      "Помоги спланировать неделю",
+      "Объясни сложную тему просто"
+    ],
+    "legal_pro": [
+      "Разобрать кейс увольнения (BOE)",
+      "Проверить договор аренды",
+      "Сроки подачи апелляции"
+    ],
+    "math_pro": [
+      "Решить и проверить интеграл",
+      "Проверить моё решение",
+      "Решить задачу по фото"
+    ],
+    "developer_studio": [
+      "Создать модуль auth на FastAPI",
+      "Найти баги и прогнать тесты",
+      "Рефакторинг выбранной папки"
+    ],
+    "image_studio": [
+      "Реалистичное ночное фото",
+      "Заменить фон на фотографии",
+      "Улучшить качество и апскейл"
+    ],
+    "documents": [
+      "Сделать выжимку из PDF",
+      "Создать отчёт в Word (.docx)",
+      "Выгрузить таблицу в Excel (.xlsx)"
+    ],
+    "research": [
+      "Сравнить источники со ссылками",
+      "Приватный поиск через Tor",
+      "Сводка по документации"
+    ],
+    "automations": [
+      "Каждый вечер в 20:00 задачи по матеше",
+      "Утренняя сводка дел",
+      "Напомнить перед дедлайном"
+    ]
+  },
+  "composer": {
+    "plus_photo": "Фото / Камера",
+    "plus_doc": "Документ (PDF, Word, Excel)",
+    "plus_code": "Код / Архив ZIP",
+    "plus_pc": "Дать ИИ контроль над ПК",
+    "ai_control_off": "Дать ИИ контроль",
+    "ai_control_on": "ИИ-контроль: ВКЛ",
+    "ai_control_tag": "ИИ-контроль",
+    "ai_control_banner": "🤖 ИИ получил контроль над ПК (экран, мышь, команды)",
+    "ai_control_perms": "Права",
+    "ai_control_stop": "Отключить",
+    "search_auto": "Автопоиск",
+    "search_web": "Поиск в сети",
+    "search_tor": "Приватно (Tor)",
+    "tor_badge": "Изолированный Tor MCP · Без фолбэка",
+    "file_too_large": "Файл больше лимита {max} МБ",
+    "unsupported_format": "Формат не поддерживается: .{ext}"
+  },
+  "pc_modal": {
+    "title": "Управление ПК (AI Computer Use)",
+    "desc": "Выбери, какие действия разрешены агенту на твоём компьютере через Desktop Companion.",
+    "status_connected": "Подключён · D:\\Projects\\SquadAI",
+    "status_offline": "Companion не в сети",
+    "toggle_label": "Дать ИИ контроль в этом чате",
+    "perm_screen": "Экран, мышь и клавиатура",
+    "perm_terminal": "Терминал и запуск программ",
+    "perm_files": "Файлы папки (D:\\Projects\\SquadAI)",
+    "save_btn": "Готово"
+  },
+  "app_modal": {
+    "title": "Скачать и установить SquadAI",
+    "tab_mobile": "Телефон (PWA)",
+    "tab_desktop": "Компьютер (Windows)",
+    "mobile_steps": "1. Открой сайт в Chrome (Android) или Safari (iOS).\n2. Нажми Меню / Поделиться → «Добавить на экран домой».\n3. Запускай как приложение с камерой и уведомлениями.",
+    "desktop_steps": "1. Скачай SquadAI Desktop Companion (.exe).\n2. Войди по своему коду и выбери рабочую папку.\n3. Code Studio сможет сам создавать файлы и запускать тесты на ПК.",
+    "download_btn": "Скачать Companion (v0.2)"
+  },
+  "chat": {
+    "change_agent": "Сменить",
+    "verified_badge": "Проверено",
+    "queued_notice": "В очереди (позиция #{pos}) · Ожидание свободной GPU...",
+    "empty_history": "Пока нет чатов"
+  }
+}

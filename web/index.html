@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b0d12" />
+  <title>SquadAI</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebarBackdrop" class="backdrop hidden"></div>
+
+    <!-- Left Sidebar (History + App Install) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <button id="newChatBtn" class="btn-primary full-width">
+          <span>+</span>
+          <span data-i18n="app.new_chat">New Chat</span>
+        </button>
+      </div>
+
+      <div id="chatList" class="chat-list"></div>
+
+      <div class="sidebar-bottom">
+        <button id="openAppModalBtn" class="btn-ghost full-width">
+          <span>📲</span>
+          <span data-i18n="app.get_app">Get App</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggleBtn" class="icon-btn" aria-label="Menu">☰</button>
+          <div class="brand" id="brandHomeBtn">
+            <span class="brand-logo">S</span>
+            <span class="brand-name" data-i18n="app.title">SquadAI</span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <!-- Live GPU Cluster Pill -->
+          <button id="clusterPillBtn" class="status-pill" title="Cluster status">
+            <span id="clusterDot" class="dot dot-online"></span>
+            <span id="clusterPillText">3/4 GPUs</span>
+          </button>
+
+          <!-- Quick PC Access Status Button -->
+          <button id="headerPcBtn" class="chip-btn" title="PC Control">
+            <span>🖥️</span>
+            <span id="headerPcText" class="hide-xs">PC</span>
+          </button>
+
+          <!-- Language Switcher (EN | ES | RU) -->
+          <div class="lang-switch" role="group" aria-label="Language">
+            <button class="lang-btn" data-lang="en">EN</button>
+            <button class="lang-btn" data-lang="es">ES</button>
+            <button class="lang-btn" data-lang="ru">RU</button>
+          </div>
+
+          <!-- Incognito / Temporary Chat Toggle -->
+          <button id="incognitoBtn" class="icon-btn" title="Temporary chat">🔓</button>
+        </div>
+      </header>
+
+      <!-- Active Chat Context Bar (Visible inside a chat) -->
+      <div id="activeChatBar" class="active-chat-bar hidden">
+        <div class="active-agent-info">
+          <button id="barBackBtn" class="btn-subtle" title="Back">←</button>
+          <span id="activeAgentIcon">✨</span>
+          <strong id="activeAgentName">Auto</strong>
+          <span id="activePcTag" class="mini-badge hidden">
+            <span>🤖</span>
+            <span data-i18n="composer.ai_control_tag">AI Control</span>
+          </span>
+        </div>
+        <button id="switchAgentBtn" class="btn-subtle" data-i18n="chat.change_agent">Switch</button>
+      </div>
+
+      <!-- Center Scrollable Viewport -->
+      <section id="viewport" class="viewport">
+        <!-- Welcome Grid (Shown on New Chat) -->
+        <div id="welcomeScreen" class="welcome-screen">
+          <h1 class="welcome-title" data-i18n="app.welcome_title">What are we doing today?</h1>
+          <p class="welcome-sub" data-i18n="app.welcome_sub">Tap a tool to start or just type below</p>
+          <div id="agentGrid" class="agent-grid"></div>
+        </div>
+
+        <!-- Empty Pre-Chat State (Shown before first message is sent) -->
+        <div id="emptyChatState" class="empty-chat-state hidden">
+          <div id="emptyAgentIcon" class="empty-agent-icon">✨</div>
+          <h2 id="emptyAgentTitle" class="empty-agent-title">Auto</h2>
+          <p id="emptyAgentSub" class="muted">Smart routing</p>
+          <button id="centerBackBtn" class="btn-ghost back-center-btn">
+            <span>←</span>
+            <span data-i18n="chat.back_home">Back to tools</span>
+          </button>
+        </div>
+
+        <!-- Message Feed -->
+        <div id="messageFeed" class="message-feed hidden"></div>
+      </section>
+
+      <!-- Bottom Composer -->
+      <footer class="composer-wrap">
+        <!-- Cluster Load / Sleeping Notice Banner -->
+        <div id="queueBanner" class="queue-banner hidden">
+          <span id="queueBannerText"></span>
+          <button id="bannerWakeBtn" class="btn-mini" data-i18n="cluster.wake_btn">Wake (WoL)</button>
+        </div>
+
+        <!-- AI PC Control Active Banner -->
+        <div id="aiControlBanner" class="ai-control-banner hidden">
+          <div class="ai-control-banner-left">
+            <span class="dot dot-online"></span>
+            <span data-i18n="composer.ai_control_banner">🤖 AI has PC control (screen, mouse, commands)</span>
+          </div>
+          <div class="ai-control-banner-actions">
+            <button id="openPcPermsBtn" class="btn-mini" data-i18n="composer.ai_control_perms">Permissions</button>
+            <button id="stopAiControlBtn" class="btn-mini" data-i18n="composer.ai_control_stop">Stop</button>
+          </div>
+        </div>
+
+        <!-- Tor Privacy Notice -->
+        <div id="torNoticeBanner" class="tor-banner hidden">
+          <span>🧅</span>
+          <span data-i18n="composer.tor_badge">Tor MCP isolated · Fail-closed</span>
+        </div>
+
+        <!-- Starter Prompt Chips -->
+        <div id="starterChips" class="starter-chips"></div>
+
+        <!-- Attached Files Strip -->
+        <div id="attachmentStrip" class="attachment-strip hidden"></div>
+
+        <!-- Hidden File Inputs (Configured via UPLOAD_CONFIG) -->
+        <input type="file" id="fileInputPhoto" class="hidden" multiple />
+        <input type="file" id="fileInputDoc" class="hidden" multiple />
+        <input type="file" id="fileInputCode" class="hidden" multiple />
+
+        <!-- Input Box -->
+        <div class="composer-box">
+          <!-- Plus (+) Popover Menu -->
+          <div id="plusMenu" class="popover-menu hidden">
+            <button class="popover-item" data-upload="image">
+              <span>📷</span>
+              <span data-i18n="composer.plus_photo">Photo / Camera</span>
+            </button>
+            <button class="popover-item" data-upload="document">
+              <span>📄</span>
+              <span data-i18n="composer.plus_doc">Document (PDF, Word, Excel)</span>
+            </button>
+            <button class="popover-item" data-upload="code">
+              <span>💻</span>
+              <span data-i18n="composer.plus_code">Code / Archive</span>
+            </button>
+            <div class="popover-divider"></div>
+            <button class="popover-item" id="plusPcShortcut">
+              <span>🤖</span>
+              <span data-i18n="composer.plus_pc">Give AI PC Control</span>
+            </button>
+          </div>
+
+          <div class="composer-top-row">
+            <button id="plusBtn" class="plus-btn" aria-label="Attach">+</button>
+            <textarea
+              id="promptInput"
+              rows="1"
+              data-i18n-placeholder="app.input_placeholder"
+              placeholder="Message SquadAI..."
+            ></textarea>
+            <button id="sendBtn" class="send-btn" aria-label="Send">↑</button>
+          </div>
+
+          <!-- Composer Toolbar (Agent + Give AI Control + Search/Tor) -->
+          <div class="composer-toolbar">
+            <div class="toolbar-left">
+              <button id="composerAgentBtn" class="tool-pill">
+                <span id="composerAgentIcon">✨</span>
+                <span id="composerAgentLabel">Auto</span>
+                <span class="caret">▾</span>
+              </button>
+
+              <!-- Give AI Control Toggle Button -->
+              <button id="composerPcBtn" class="tool-pill">
+                <span id="composerPcIcon">🤖</span>
+                <span id="composerPcLabel" data-i18n="composer.ai_control_off">Give AI Control</span>
+              </button>
+
+              <!-- Search / Tor Selector -->
+              <button id="searchModeBtn" class="tool-pill">
+                <span id="searchModeIcon">🌐</span>
+                <span id="searchModeLabel" data-i18n="composer.search_auto">Auto Search</span>
+                <span class="caret">▾</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- GPU Cluster & Power Drawer -->
+  <div id="clusterModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 data-i18n="cluster.drawer_title">Cluster & Power</h3>
+          <p class="muted" data-i18n="cluster.drawer_sub">Owner gaming always takes priority</p>
+        </div>
+        <button class="icon-btn close-modal" data-close="clusterModal">✕</button>
+      </div>
+      <div id="nodeList" class="node-list"></div>
+    </div>
+  </div>
+
+  <!-- Agent Switcher Modal -->
+  <div id="agentPickerModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="chat.change_agent">Switch</h3>
+        <button class="icon-btn close-modal" data-close="agentPickerModal">✕</button>
+      </div>
+      <div id="agentPickerList" class="picker-list"></div>
+    </div>
+  </div>
+
+  <!-- AI PC Control (Desktop Companion) Modal -->
+  <div id="pcAccessModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="pc_modal.title">PC Control (AI Computer Use)</h3>
+        <button class="icon-btn close-modal" data-close="pcAccessModal">✕</button>
+      </div>
+      <p class="muted" data-i18n="pc_modal.desc">
+        Choose what actions the AI agent can perform on your computer via Desktop Companion.
+      </p>
+      <div class="pc-status-box">
+        <span class="dot dot-online"></span>
+        <span data-i18n="pc_modal.status_connected">Connected · D:\Projects\SquadAI</span>
+      </div>
+      <label class="switch-row">
+        <strong data-i18n="pc_modal.toggle_label">Give AI control in this chat</strong>
+        <input type="checkbox" id="pcAccessCheckbox" />
+      </label>
+      <div class="perm-list">
+        <label class="switch-row">
+          <span data-i18n="pc_modal.perm_screen">Screen, mouse & keyboard control</span>
+          <input type="checkbox" id="permScreen" checked />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="pc_modal.perm_terminal">Terminal & launch apps</span>
+          <input type="checkbox" id="permTerminal" checked />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="pc_modal.perm_files">Workspace files (D:\Projects\SquadAI)</span>
+          <input type="checkbox" id="permFiles" checked />
+        </label>
+      </div>
+      <div class="modal-actions" style="margin-top: 12px;">
+        <button class="btn-primary full-width close-modal" data-close="pcAccessModal" data-i18n="pc_modal.save_btn">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Get App Modal (Mobile PWA + Windows Companion) -->
+  <div id="getAppModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="app_modal.title">Install SquadAI</h3>
+        <button class="icon-btn close-modal" data-close="getAppModal">✕</button>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="mobile" data-i18n="app_modal.tab_mobile">Phone (PWA)</button>
+        <button class="tab-btn" data-tab="desktop" data-i18n="app_modal.tab_desktop">Windows PC</button>
+      </div>
+      <div id="tabMobile" class="tab-body">
+        <p class="pre-line" data-i18n="app_modal.mobile_steps"></p>
+      </div>
+      <div id="tabDesktop" class="tab-body hidden">
+        <p class="pre-line" data-i18n="app_modal.desktop_steps"></p>
+        <button class="btn-primary full-width" style="margin-top: 12px;" data-i18n="app_modal.download_btn">
+          Download Companion (v0.2)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
