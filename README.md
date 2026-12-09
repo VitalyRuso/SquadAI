@@ -12,6 +12,10 @@
 ![Engineering](https://img.shields.io/badge/Engineering-English--First-lightgrey?style=flat-square)
 ![CI](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat-square)
 
+<br />
+
+<img src="img/preview.png" alt="SquadAI Workspace Preview" width="100%" />
+
 </div>
 
 ---
@@ -26,7 +30,7 @@ Users interact through a single mobile-friendly PWA ([`web/`](./web)) and Window
 
 | Module | Capabilities & Tooling | Verification & Guarantees |
 | :--- | :--- | :--- |
-| **💬 General Chat** | Streaming responses, persistent history, and automatic model routing (`FAST` / `SMART` / `DEEP`). | Context-compressed routing; answers automatically follow the user's language. |
+| **💬 General Chat** | Streaming responses, persistent history with pin/share/verify actions, and automatic routing (`FAST` / `SMART` / `DEEP`). | Context-compressed routing; answers automatically follow the user's language. |
 | **⚖️ Legal Pro** | Spanish legal case analysis (*casos prácticos*), dated official sources, and statutory lookup. | Grounded in **BOE**, **CENDOJ**, and **EUR-Lex** with mandatory citation verification. |
 | **📐 Math Pro** | Tool-backed solving, step-by-step tutoring, symbolic/numerical checks, and photo formula recognition. | Verified via **SymPy**, **NumPy**, **SciPy**, and **Z3** with explicit verification scope. |
 | **💻 Code Studio** | Repository-aware coding, reviewed multi-file patches, isolated tests, and local companion execution. | Sandboxed to approved local workspaces; requires user review before applying changes. |

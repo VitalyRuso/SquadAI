@@ -9,6 +9,16 @@ import { api } from "./api.js";
 const EXTRA_STRINGS = {
   en: {
     "chat.back_home": "Back to tools",
+    "chat.menu_verify": "Send for verification",
+    "chat.menu_share": "Share chat",
+    "chat.menu_pin": "Pin chat",
+    "chat.menu_unpin": "Unpin chat",
+    "chat.menu_rename": "Rename",
+    "chat.menu_delete": "Delete chat",
+    "chat.toast_shared": "Chat copied to clipboard",
+    "chat.toast_deleted": "Chat deleted",
+    "chat.toast_verifying": "Sent to DEEP node for verification...",
+    "chat.verify_prompt": "Verify all claims, legal citations, and calculations in the previous response.",
     "composer.ai_control_off": "Give AI Control",
     "composer.ai_control_on": "AI Control: ON",
     "composer.ai_control_tag": "AI Control",
@@ -18,6 +28,16 @@ const EXTRA_STRINGS = {
   },
   es: {
     "chat.back_home": "Volver a herramientas",
+    "chat.menu_verify": "Enviar a verificación",
+    "chat.menu_share": "Compartir chat",
+    "chat.menu_pin": "Fijar chat",
+    "chat.menu_unpin": "Desfijar chat",
+    "chat.menu_rename": "Renombrar",
+    "chat.menu_delete": "Eliminar chat",
+    "chat.toast_shared": "Chat copiado al portapapeles",
+    "chat.toast_deleted": "Chat eliminado",
+    "chat.toast_verifying": "Enviado al nodo DEEP para verificación...",
+    "chat.verify_prompt": "Verifica todos los datos, citas legales y cálculos de la respuesta anterior.",
     "composer.ai_control_off": "Dar control a la IA",
     "composer.ai_control_on": "Control IA: ACTIVO",
     "composer.ai_control_tag": "Control IA",
@@ -27,6 +47,16 @@ const EXTRA_STRINGS = {
   },
   ru: {
     "chat.back_home": "Вернуться к инструментам",
+    "chat.menu_verify": "Отправить на проверку",
+    "chat.menu_share": "Поделиться чатом",
+    "chat.menu_pin": "Закрепить чат",
+    "chat.menu_unpin": "Открепить чат",
+    "chat.menu_rename": "Переименовать",
+    "chat.menu_delete": "Удалить чат",
+    "chat.toast_shared": "Чат скопирован в буфер обмена",
+    "chat.toast_deleted": "Чат удалён",
+    "chat.toast_verifying": "Отправлено на глубокую проверку...",
+    "chat.verify_prompt": "Проверь все факты, ссылки на законы и расчёты из предыдущего ответа.",
     "composer.ai_control_off": "Дать ИИ контроль",
     "composer.ai_control_on": "ИИ-контроль: ВКЛ",
     "composer.ai_control_tag": "ИИ-контроль",
@@ -47,6 +77,8 @@ function tr(key, vars = {}) {
 const state = {
   chats: [],
   activeChatId: null,
+  openMenuChatId: null,
+  renamingChatId: null,
   selectedAgent: "auto",
   searchMode: "auto", // auto | web | tor
   pcAccess: false,
@@ -65,6 +97,7 @@ const $ = (id) => document.getElementById(id);
 async function bootstrap() {
   await i18n.init();
   setupFileInputs();
+  ensureChatContextMenu();
   bindEvents();
   applyTranslations();
   await refreshCluster();
@@ -78,6 +111,190 @@ function setupFileInputs() {
   $("fileInputPhoto").accept = UPLOAD_CONFIG.categories.image.accept;
   $("fileInputDoc").accept = UPLOAD_CONFIG.categories.document.accept;
   $("fileInputCode").accept = UPLOAD_CONFIG.categories.code.accept;
+}
+
+function ensureChatContextMenu() {
+  if ($("chatContextMenu")) return;
+  const menu = document.createElement("div");
+  menu.id = "chatContextMenu";
+  menu.className = "chat-context-menu hidden";
+  document.body.appendChild(menu);
+}
+
+function closeChatContextMenu() {
+  const menu = $("chatContextMenu");
+  if (menu) menu.classList.add("hidden");
+  if (state.openMenuChatId !== null) {
+    state.openMenuChatId = null;
+    renderChatList();
+  }
+}
+
+function openChatContextMenu(chat, anchorBtn) {
+  const menu = $("chatContextMenu");
+  if (!menu) return;
+
+  if (state.openMenuChatId === chat.id && !menu.classList.contains("hidden")) {
+    closeChatContextMenu();
+    return;
+  }
+
+  state.openMenuChatId = chat.id;
+  renderChatList();
+
+  menu.innerHTML = `
+    <button class="chat-context-item" data-action="verify">
+      <span>✅</span>
+      <span>${tr("chat.menu_verify")}</span>
+    </button>
+    <button class="chat-context-item" data-action="share">
+      <span>🔗</span>
+      <span>${tr("chat.menu_share")}</span>
+    </button>
+    <button class="chat-context-item" data-action="pin">
+      <span>📌</span>
+      <span>${tr(chat.pinned ? "chat.menu_unpin" : "chat.menu_pin")}</span>
+    </button>
+    <button class="chat-context-item" data-action="rename">
+      <span>✏️</span>
+      <span>${tr("chat.menu_rename")}</span>
+    </button>
+    <div class="popover-divider"></div>
+    <button class="chat-context-item danger" data-action="delete">
+      <span>🗑️</span>
+      <span>${tr("chat.menu_delete")}</span>
+    </button>
+  `;
+
+  menu.querySelectorAll("[data-action]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const action = btn.dataset.action;
+      closeChatContextMenu();
+      handleChatMenuAction(action, chat.id);
+    });
+  });
+
+  menu.classList.remove("hidden");
+
+  const rect = anchorBtn.getBoundingClientRect();
+  const menuWidth = 215;
+  const menuHeight = menu.offsetHeight || 205;
+
+  let left = rect.right + 6;
+  if (left + menuWidth > window.innerWidth - 10) {
+    left = Math.max(10, rect.left - menuWidth - 6);
+  }
+
+  let top = rect.top;
+  if (top + menuHeight > window.innerHeight - 10) {
+    top = Math.max(10, window.innerHeight - menuHeight - 10);
+  }
+
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+async function handleChatMenuAction(action, chatId) {
+  const chat = state.chats.find((c) => c.id === chatId);
+  if (!chat) return;
+
+  if (action === "delete") {
+    state.chats = state.chats.filter((c) => c.id !== chatId);
+    if (state.activeChatId === chatId) {
+      resetToWelcome();
+    } else {
+      renderChatList();
+    }
+    showToast(tr("chat.toast_deleted"));
+    return;
+  }
+
+  if (action === "pin") {
+    chat.pinned = !chat.pinned;
+    renderChatList();
+    return;
+  }
+
+  if (action === "rename") {
+    state.renamingChatId = chatId;
+    renderChatList();
+    return;
+  }
+
+  if (action === "share") {
+    const header = `SquadAI · ${chat.title}\n${"—".repeat(28)}\n`;
+    const body = chat.messages
+      .map((m) => `${m.role === "user" ? "You" : "SquadAI"}:\n${m.content}`)
+      .join("\n\n");
+    const shareText = header + body;
+
+    try {
+      await navigator.clipboard.writeText(shareText);
+      showToast(tr("chat.toast_shared"));
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = shareText;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast(tr("chat.toast_shared"));
+    }
+    return;
+  }
+
+  if (action === "verify") {
+    openSavedChat(chatId);
+    closeMobileSidebar();
+    showToast(tr("chat.toast_verifying"));
+
+    const verifyPrompt = tr("chat.verify_prompt");
+    const lastAssistant = [...chat.messages].reverse().find((m) => m.role === "assistant");
+    const contextSnippet = lastAssistant ? `\n\nTarget response:\n"${lastAssistant.content.slice(0, 320)}"` : "";
+
+    appendMessageBubble({
+      role: "user",
+      content: `✅ ${verifyPrompt}`
+    });
+
+    const reply = await api.sendMessage({
+      chatId: chat.id,
+      text: verifyPrompt + contextSnippet,
+      agent: chat.agent === "auto" ? "math_pro" : chat.agent,
+      searchMode: "web",
+      pcAccess: false,
+      pcPermissions: state.pcPermissions,
+      attachments: [],
+      locale: i18n.locale
+    });
+
+    reply.verified = true;
+    chat.verified = true;
+    chat.messages.push({ role: "user", content: `✅ ${verifyPrompt}` }, reply);
+    appendMessageBubble(reply);
+    renderChatList();
+  }
+}
+
+function openSavedChat(chatId) {
+  const c = state.chats.find((item) => item.id === chatId);
+  if (!c) return;
+
+  state.activeChatId = c.id;
+  state.selectedAgent = c.agent;
+  state.pcAccess = Boolean(c.pcAccess);
+
+  $("welcomeScreen").classList.add("hidden");
+  $("emptyChatState").classList.add("hidden");
+  $("messageFeed").classList.remove("hidden");
+  $("activeChatBar").classList.remove("hidden");
+  $("messageFeed").innerHTML = "";
+  c.messages.forEach(appendMessageBubble);
+
+  updateAgentLabels();
+  updatePcButtons();
+  renderChatList();
 }
 
 function applyTranslations() {
@@ -106,7 +323,8 @@ function renderAgentGrid() {
     card.className = "agent-card";
     card.innerHTML = `
       <span class="agent-card-icon">${ag.icon}</span>
-      <div class="agent-card-title">${tr(`agents.${ag.id}.name`)}</div> <div class="agent-card-sub">${tr(`agents.${ag.id}.sub`)}</div>
+      <div class="agent-card-title">${tr(`agents.${ag.id}.name`)}</div>
+      <div class="agent-card-sub">${tr(`agents.${ag.id}.sub`)}</div>
     `;
     card.addEventListener("click", () => startNewChatWithAgent(ag.id));
     grid.appendChild(card);
@@ -275,6 +493,8 @@ async function sendCurrentMessage() {
       id: `chat_${Date.now()}`,
       agent: state.selectedAgent,
       pcAccess: state.pcAccess,
+      pinned: false,
+      verified: false,
       title: fallbackTitle,
       messages: []
     };
@@ -309,7 +529,9 @@ async function sendCurrentMessage() {
   });
 
   if (chat) {
+    if (reply.verified) chat.verified = true;
     chat.messages.push({ role: "user", content: text }, reply);
+    renderChatList();
   }
   appendMessageBubble(reply);
 }
@@ -340,26 +562,83 @@ function renderChatList() {
     list.innerHTML = `<div class="muted" style="padding:12px;text-align:center;">${tr("chat.empty_history")}</div>`;
     return;
   }
-  state.chats.forEach((c) => {
+
+  const ordered = [
+    ...state.chats.filter((c) => c.pinned),
+    ...state.chats.filter((c) => !c.pinned)
+  ];
+
+  ordered.forEach((c) => {
     const ag = AGENTS.find((a) => a.id === c.agent) || AGENTS[0];
+    const isMenuOpen = state.openMenuChatId === c.id;
+    const isRenaming = state.renamingChatId === c.id;
+
     const row = document.createElement("div");
-    row.className = `chat-item ${c.id === state.activeChatId ? "active" : ""}`;
-    row.innerHTML = `<span>${ag.icon} ${c.title}</span>${c.pcAccess ? "<span>🤖</span>" : ""}`;
+    row.className = `chat-item ${c.id === state.activeChatId ? "active" : ""} ${isMenuOpen ? "menu-open" : ""}`;
+
+    if (isRenaming) {
+      const renameInput = document.createElement("input");
+      renameInput.type = "text";
+      renameInput.className = "chat-rename-input";
+      renameInput.value = c.title;
+
+      const finishRename = (save) => {
+        if (save) {
+          const nextTitle = renameInput.value.trim();
+          if (nextTitle) c.title = nextTitle;
+        }
+        state.renamingChatId = null;
+        renderChatList();
+      };
+
+      renameInput.addEventListener("click", (e) => e.stopPropagation());
+      renameInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finishRename(true);
+        } else if (e.key === "Escape") {
+          finishRename(false);
+        }
+      });
+      renameInput.addEventListener("blur", () => finishRename(true));
+
+      row.appendChild(renameInput);
+      list.appendChild(row);
+      setTimeout(() => {
+        renameInput.focus();
+        renameInput.select();
+      }, 0);
+      return;
+    }
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "chat-item-title";
+    const badges = `${c.pinned ? "📌" : ""}${c.verified ? "✅" : ""}${c.pcAccess ? "🤖" : ""}`;
+    titleWrap.innerHTML = `
+      <span>${ag.icon}</span>
+      <span class="chat-item-text">${c.title}</span>
+      ${badges ? `<span class="chat-item-badges">${badges}</span>` : ""}
+    `;
+
+    const moreBtn = document.createElement("button");
+    moreBtn.className = "chat-more-btn";
+    moreBtn.type = "button";
+    moreBtn.setAttribute("aria-label", "Chat options");
+    moreBtn.textContent = "⋮";
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openChatContextMenu(c, moreBtn);
+    });
+
+    row.appendChild(titleWrap);
+    row.appendChild(moreBtn);
+
     row.addEventListener("click", () => {
-      state.activeChatId = c.id;
-      state.selectedAgent = c.agent;
-      state.pcAccess = c.pcAccess;
-      $("welcomeScreen").classList.add("hidden");
-      $("emptyChatState").classList.add("hidden");
-      $("messageFeed").classList.remove("hidden");
-      $("activeChatBar").classList.remove("hidden");
-      $("messageFeed").innerHTML = "";
-      c.messages.forEach(appendMessageBubble);
-      updateAgentLabels();
-      updatePcButtons();
-      renderChatList();
+      closeChatContextMenu();
+      openSavedChat(c.id);
       closeMobileSidebar();
     });
+
     list.appendChild(row);
   });
 }
@@ -442,7 +721,8 @@ function openAgentPicker() {
     row.style.color = "var(--text)";
     row.style.cursor = "pointer";
     row.innerHTML = `
-      <span>${ag.icon} <strong>${tr(`agents.${ag.id}.name`)}</strong></span> <span class="muted">${tr(`agents.${ag.id}.sub`)}</span>
+      <span>${ag.icon} <strong>${tr(`agents.${ag.id}.name`)}</strong></span>
+      <span class="muted">${tr(`agents.${ag.id}.sub`)}</span>
     `;
     row.addEventListener("click", () => {
       state.selectedAgent = ag.id;
@@ -476,6 +756,7 @@ function showToast(msg) {
 function bindEvents() {
   // Hamburger toggle (works on both desktop and mobile)
   $("menuToggleBtn").addEventListener("click", () => {
+    closeChatContextMenu();
     if (window.innerWidth <= 768) {
       $("sidebar").classList.toggle("open");
       $("sidebarBackdrop").classList.toggle("hidden");
@@ -489,10 +770,19 @@ function bindEvents() {
   $("centerBackBtn").addEventListener("click", resetToWelcome);
   $("barBackBtn").addEventListener("click", resetToWelcome);
   $("newChatBtn").addEventListener("click", () => {
+    closeChatContextMenu();
     resetToWelcome();
     closeMobileSidebar();
   });
   $("brandHomeBtn").addEventListener("click", resetToWelcome);
+
+  // Close menus on outside click, scroll, or resize
+  document.addEventListener("click", () => {
+    $("plusMenu").classList.add("hidden");
+    closeChatContextMenu();
+  });
+  $("chatList").addEventListener("scroll", closeChatContextMenu);
+  window.addEventListener("resize", closeChatContextMenu);
 
   // Language buttons
   document.querySelectorAll(".lang-btn").forEach((btn) => {
@@ -512,9 +802,9 @@ function bindEvents() {
   // Plus (+) menu & uploads
   $("plusBtn").addEventListener("click", (e) => {
     e.stopPropagation();
+    closeChatContextMenu();
     $("plusMenu").classList.toggle("hidden");
   });
-  document.addEventListener("click", () => $("plusMenu").classList.add("hidden"));
 
   document.querySelectorAll("[data-upload]").forEach((btn) => {
     btn.addEventListener("click", () => {

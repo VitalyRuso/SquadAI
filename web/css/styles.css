@@ -11,6 +11,7 @@
   --green: #10b981;
   --amber: #f59e0b;
   --purple: #a855f7;
+  --red: #f87171;
   --radius: 14px;
 }
 
@@ -49,17 +50,109 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 8px 8px 8px 11px;
   border-radius: 10px;
   cursor: pointer;
   font-size: 0.88rem;
   color: var(--muted);
   border: 1px solid transparent;
 }
-.chat-item:hover, .chat-item.active {
+.chat-item:hover, .chat-item.active, .chat-item.menu-open {
   background: var(--surface-hover);
   color: var(--text);
   border-color: var(--border);
+}
+
+.chat-item-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+.chat-item-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-item-badges {
+  font-size: 0.72rem;
+  flex-shrink: 0;
+}
+
+.chat-more-btn {
+  opacity: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.chat-item:hover .chat-more-btn,
+.chat-item.active .chat-more-btn,
+.chat-item.menu-open .chat-more-btn {
+  opacity: 1;
+}
+.chat-more-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.chat-rename-input {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 0.86rem;
+  font-family: inherit;
+  outline: none;
+}
+
+/* Floating Three-Dots Context Menu */
+.chat-context-menu {
+  position: fixed;
+  width: 215px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.58);
+  z-index: 70;
+}
+.chat-context-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.83rem;
+  cursor: pointer;
+  text-align: left;
+}
+.chat-context-item:hover {
+  background: var(--surface-hover);
+}
+.chat-context-item.danger {
+  color: var(--red);
+}
+.chat-context-item.danger:hover {
+  background: rgba(248, 113, 113, 0.14);
 }
 
 .main-area {
@@ -373,5 +466,6 @@ textarea#promptInput {
     position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 25;
   }
   .agent-grid { grid-template-columns: repeat(2, 1fr); }
+  .chat-more-btn { opacity: 1; }
   .hide-xs { display: none; }
 }
