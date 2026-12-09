@@ -43,7 +43,7 @@ Independent inference jobs are scheduled across four heterogeneous GPU nodes ove
 
 | Node | Owner | Hardware | VRAM / RAM | Role |
 | :--- | :--- | :--- | :--- | :--- |
-| **Gateway (24/7)** | Vitaly | Raspberry Pi | Always-On | Auth, API gateway, durable job queue, scheduler, WoL coordinator |
+| **Gateway (24/7)** | Friend #1 and #2 | Raspberry Pi | Always-On | Auth, API gateway, durable job queue, scheduler, WoL coordinator |
 | **Node 01** | Vitaly | Ryzen 7 7800X3D · **RX 9070 XT** | 16 GB VRAM · 32 GB DDR5 | Heavy reasoning (`DEEP`), Legal Pro, Math Pro, ComfyUI workflows |
 | **Node 02** | Friend #1 | **RTX 5070 Ti** | 16 GB VRAM | High-speed CUDA inference, Developer Studio, parallel chat slots |
 | **Node 03** | Friend #2 | **RX 6950 XT** | 16 GB VRAM | Everyday chat (`SMART`), specialized agents, document workloads |
