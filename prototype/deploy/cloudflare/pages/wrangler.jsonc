@@ -1,0 +1,11 @@
+{
+  "name": "squadai-network",
+  "pages_build_output_dir": "./site",
+  "compatibility_date": "2026-12-13",
+  "services": [
+    {
+      "binding": "SQUADAI",
+      "service": "squadai"
+    }
+  ]
+}
