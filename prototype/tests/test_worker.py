@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,9 +15,21 @@ spec.loader.exec_module(worker)
 
 
 class WorkerTests(unittest.TestCase):
-    def test_macos_auto_mode_withholds_capacity_until_explicit_consent(self):
-        with patch.object(worker.platform, "system", return_value="Darwin"):
-            self.assertEqual(worker.auto_status(set(), 35)[0], "in_game")
+    def test_native_and_windows_game_names(self):
+        for name in ("WoW", "WOW.EXE", "Dota 2", "Cyberpunk2077.exe", "Hades"):
+            with self.subTest(name=name), patch.object(worker.psutil, "process_iter",
+                    return_value=[SimpleNamespace(info={"name": name})]):
+                self.assertTrue(worker.running_game(worker.GAME_PROCESSES))
+
+    def test_launcher_is_not_a_running_game(self):
+        with patch.object(worker.psutil, "process_iter", return_value=[SimpleNamespace(info={"name": "Steam"})]):
+            self.assertFalse(worker.running_game(worker.GAME_PROCESSES))
+
+    def test_process_only_detection_when_gpu_metrics_are_unavailable(self):
+        with patch.object(worker, "nvidia_usage", return_value=None), patch.object(worker, "windows_gpu_usage", return_value=None):
+            for detected, expected in ((True, "in_game"), (False, "online"), (None, "in_game")):
+                with patch.object(worker, "running_game", return_value=detected):
+                    self.assertEqual(worker.auto_status(worker.GAME_PROCESSES, 35)[0], expected)
 
     def test_game_process_takes_precedence(self):
         with patch.object(worker, "running_game", return_value=True), patch.object(worker, "nvidia_usage") as gpu:

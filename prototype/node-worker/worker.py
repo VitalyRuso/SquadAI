@@ -4,7 +4,6 @@ import argparse
 import json
 import logging
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -26,6 +25,9 @@ GAME_PROCESSES = {
     "tslgame.exe", "minecraft.windows.exe", "rocketleague.exe", "starfield.exe",
     "destiny2.exe", "rainbowsix.exe", "worldofwarcraft.exe", "wow.exe",
 }
+# Native ports commonly omit the Windows executable suffix.
+GAME_PROCESSES |= {name.removesuffix(".exe") for name in GAME_PROCESSES}
+GAME_PROCESSES |= {"dota 2", "world of warcraft", "leagueoflegends", "baldur's gate 3", "stardew valley", "hades", "hades ii"}
 HEARTBEAT_SECONDS = 10
 log = logging.getLogger("squadai.worker")
 
@@ -79,10 +81,12 @@ def windows_gpu_usage():
 
 
 def running_game(game_names):
+    # shortcut: process names cover known games only; add exact names for new titles.
+    game_names = {name.casefold() for name in game_names}
     try:
         for process in psutil.process_iter(["name"], ad_value=None):
             try:
-                if (process.info.get("name") or "").lower() in game_names:
+                if (process.info.get("name") or "").casefold() in game_names:
                     return True
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
@@ -92,8 +96,6 @@ def running_game(game_names):
 
 
 def auto_status(game_names, threshold):
-    if platform.system() == "Darwin":
-        return "in_game", "macOS automatic gaming detection is unavailable; choose online explicitly to share"
     game = running_game(game_names)
     if game is True:
         return "in_game", "Game process detected"

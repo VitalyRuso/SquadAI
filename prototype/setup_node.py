@@ -187,12 +187,10 @@ def run_node(invite, request, python, children, log):
         raise ValueError("The private coordinator connection did not become ready.")
     manual = platform.system() == "Darwin" or (platform.system() == "Linux" and not shutil.which("nvidia-smi"))
     if manual:
-        print("Automatic GPU/game detection is limited on this system. Sharing defaults to paused; choose online explicitly to contribute.")
+        print("GPU metrics are limited on this system. Auto uses known game-process names; unknown games may be missed. Sharing defaults to paused; choose auto or online explicitly to contribute.")
     mode = ask("Sharing mode: auto, online (manual), in_game (paused)", "in_game" if manual else "auto")
     if mode not in {"auto", "online", "in_game"}:
         raise ValueError("Invalid sharing mode.")
-    if platform.system() == "Darwin" and mode == "auto":
-        raise ValueError("macOS currently requires explicit online or in_game mode; automatic gaming detection is not implemented.")
     config = {"AUTH_TOKEN": invite["worker_token"], "GATEWAY_URL": f"http://127.0.0.1:{local_port}",
               "LOCAL_LLM_URL": OLLAMA, "NODE_ENDPOINT_URL": payload["endpoint_url"], "NODE_ID": request["node_id"],
               "NODE_NAME": request["name"], "GPU_MODEL": request["gpu_label"], "LLM_MODEL": MODEL, "LLM_API_KEY": ""}

@@ -255,7 +255,7 @@ The automated tests use a mock OpenAI-compatible server and mocked GPU detection
 
 ### Build verification
 
-The local-AI branch passes 35 Python prototype tests and 6 root scheduler simulation
+The local-AI branch passes 37 Python prototype tests and 6 root scheduler simulation
 tests. Real Ollama inference and follow-up context were checked on an RTX 5070;
 the Ubuntu gateway and HTTPS chat were exercised from a browser. Windows GPUs,
 additional nodes, queue recovery and full production load remain unvalidated.

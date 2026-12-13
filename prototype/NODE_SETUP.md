@@ -76,11 +76,15 @@ label a node GPU-accelerated unless the local check confirms it. Hardware labels
 are owner-supplied descriptions, not attestations. No latency guarantee is inferred
 from an OS or graphics card name.
 
-Windows game detection and NVIDIA utilization sampling already exist. Automatic
-game detection is not implemented on macOS, so sharing defaults to paused and
-requires explicit `online` mode. Linux game-process detection is incomplete,
-especially without NVIDIA metrics (setup defaults to paused there); use `in_game` whenever you need to reserve
-your PC. Sampling does not instantly interrupt a generation or unload the model.
+Automatic sharing checks known game-process names on Linux, Windows and macOS.
+Windows also checks NVIDIA utilization or Windows GPU counters. On macOS and
+Linux without NVIDIA metrics, setup defaults to paused; explicitly select `auto`
+to share when no known game is detected, or `online` for manual sharing.
+Extend the worker's `GAME_PROCESSES` environment variable with exact process names
+for other games. Steam and other launchers alone do not count as running games.
+Unknown games can be missed; use `in_game` whenever you need to reserve your PC.
+GPU counters may be unavailable, and sampling does not instantly interrupt a
+generation or unload the model.
 
 The node may process other members' prompts. Its owner can inspect that content.
 The node invitation gives no access to anyone's chat API. Never share
