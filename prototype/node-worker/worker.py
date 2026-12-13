@@ -1,9 +1,10 @@
-"""Windows GPU worker: detect gaming activity and advertise an inference server."""
+"""Node worker: advertise local inference availability with optional GPU/game detection."""
 
 import argparse
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -91,6 +92,8 @@ def running_game(game_names):
 
 
 def auto_status(game_names, threshold):
+    if platform.system() == "Darwin":
+        return "in_game", "macOS automatic gaming detection is unavailable; choose online explicitly to share"
     game = running_game(game_names)
     if game is True:
         return "in_game", "Game process detected"
@@ -222,7 +225,7 @@ class Worker:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="SquadAI Windows GPU worker")
+    parser = argparse.ArgumentParser(description="SquadAI inference node worker")
     parser.add_argument("--env", type=Path, default=ROOT / ".env", help="Path to the worker environment file")
     parser.add_argument("--mode", choices=["auto", "online", "in_game"], default="auto", help="Initial availability mode")
     args = parser.parse_args()

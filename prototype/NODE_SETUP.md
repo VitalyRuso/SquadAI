@@ -1,0 +1,152 @@
+# Join as an inference node
+
+Downloading a repository never runs code automatically. Start the guided setup
+explicitly after cloning the branch containing this feature.
+
+## Contributor: Linux or macOS
+
+```bash
+git clone https://github.com/VitalyRuso/SquadAI.git
+cd SquadAI
+git switch feature/local-ai-chat
+python3 prototype/setup_node.py
+```
+
+## Contributor: Windows PowerShell
+
+```powershell
+git clone https://github.com/VitalyRuso/SquadAI.git
+cd SquadAI
+git switch feature/local-ai-chat
+py -3 prototype/setup_node.py
+```
+
+The branch must first be published by a maintainer. Python 3.11+, Ollama and the
+OpenSSH client (`ssh` and `ssh-keygen`) are prerequisites. Setup checks them and
+gives installation guidance if missing; it does not install system packages with
+administrator rights. Get [Ollama from its official site](https://ollama.com/download).
+On Windows, install the **client**, not an SSH server; see
+[Microsoft's OpenSSH instructions](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse).
+
+The wizard:
+
+1. Detects Linux, Windows or macOS and checks prerequisites.
+2. Offers to start Ollama on localhost for this session if it is stopped.
+3. Asks before downloading the common Qwen3.5-9B model (several GB), sets an
+   8192-token context and runs a short local response with consent.
+4. Shows `ollama ps` so the contributor can see actual CPU/GPU/mixed execution.
+5. Creates a dedicated Ed25519 key pair and asks for node and hardware labels.
+6. Writes `prototype/data/node/request.json`, containing only public enrollment
+   information. Send that file to the coordinator administrator.
+7. Accepts the private invitation returned by that administrator, displays the
+   target and asks for trust before opening any coordinator connection.
+8. Creates/reuses `.venv`, installs missing worker dependencies with consent,
+   pins the server host key, opens loopback-only SSH forwarding and checks node
+   admission while paused. Then starts the existing worker in the chosen mode.
+
+If approval takes time, press Enter at the invitation prompt and rerun later:
+
+```bash
+python3 prototype/setup_node.py --invite /path/to/invitation.json
+```
+
+On Windows use `py -3` instead of `python3`. Subsequent connections use:
+
+```bash
+python3 prototype/setup_node.py --run
+```
+
+Keep the terminal open. Worker commands are `status`, `auto`, `online`, `in_game`
+and `quit`; Ctrl+C stops the worker, tunnel and any Ollama process started by this
+session. It leaves an already-running Ollama service alone. A broken SSH connection
+stops the worker; rerun `--run` to reconnect. This version does not install autostart
+services or silently reconnect in the background. Never run two instances for the
+same node. Existing manually configured systemd nodes can continue as before.
+
+`--check` only checks prerequisites and lists installed local models. It does not
+download, generate keys, connect to the coordinator or modify node configuration.
+
+## Hardware and privacy
+
+The Python setup and worker support all three systems; actual acceleration depends
+on [Ollama hardware support](https://docs.ollama.com/gpu), drivers and available memory.
+Apple Silicon can use Metal; Intel Macs use CPU only with current Ollama, which
+requires macOS 14 or newer. Unsupported hardware may fall back to CPU. Do not
+label a node GPU-accelerated unless the local check confirms it. Hardware labels
+are owner-supplied descriptions, not attestations. No latency guarantee is inferred
+from an OS or graphics card name.
+
+Windows game detection and NVIDIA utilization sampling already exist. Automatic
+game detection is not implemented on macOS, so sharing defaults to paused and
+requires explicit `online` mode. Linux game-process detection is incomplete,
+especially without NVIDIA metrics (setup defaults to paused there); use `in_game` whenever you need to reserve
+your PC. Sampling does not instantly interrupt a generation or unload the model.
+
+The node may process other members' prompts. Its owner can inspect that content.
+The node invitation gives no access to anyone's chat API. Never share
+`id_ed25519`, `invite.json` or a copy of the complete `data/node` directory.
+Private files use 0600 on POSIX and a user-only ACL on Windows. The whole `data/`
+directory is excluded from Git. One private key and invitation belong to one PC.
+
+## Ubuntu administrator: enable scoped admission once
+
+The gateway can retain legacy `AUTH_TOKEN` mode for local experiments. For shared
+nodes, create a private registry and configure:
+
+```dotenv
+NODE_CREDENTIALS_FILE=data/node_credentials.json
+ALLOWED_NODE_HOSTS=127.0.0.1
+```
+
+The registry is a JSON object; preserve existing nodes when migrating:
+
+```json
+{
+  "existing-node-id": {
+    "token": "existing private worker token of at least 32 characters",
+    "endpoint_url": "http://127.0.0.1:11435"
+  }
+}
+```
+
+The file must be readable by the gateway service user and private (0600). Set
+`AUTH_TOKEN` empty and restart the gateway once to enable the registry. When
+`NODE_CREDENTIALS_FILE` is set, the shared token is never a fallback. Heartbeats
+must match a registered node ID, its own credential and its exact endpoint.
+Missing or malformed registries fail closed. Atomic registry updates are read
+on each heartbeat; new approvals need no gateway restart.
+
+## Ubuntu administrator: approve each request
+
+The administrator needs permission to update both the registry and the target SSH
+user's `authorized_keys`. Example on the current deployment:
+
+```bash
+sudo python3 /srv/apps/squadai/prototype/approve_node.py /path/to/request.json \
+  --ssh-host 192.168.1.10 --ssh-user manuel \
+  --registry /srv/apps/squadai/prototype/data/node_credentials.json \
+  --output /path/to/new-invitation.json
+```
+
+The script preserves existing SSH keys, assigns a free private port in 11435-11534,
+generates a per-node credential and restricts the key to that forwarding port and
+the coordinator's loopback API port. No shell, PTY or general-purpose forwarding
+is granted. The Ed25519 server host key is read from `/etc/ssh/ssh_host_ed25519_key.pub`;
+use `--host-key` if the server stores it elsewhere. Requests and hosts are validated;
+invitations never contain an administrator password or a chat access token.
+
+Return the generated private invitation to that contributor through a trusted
+channel. `--ssh-host` must be reachable **from their PC**, typically a LAN or
+private VPN address. The public chat's Cloudflare HTTPS hostname does not itself
+provide SSH connectivity. A friend in another house needs an established private
+network route first. This wizard neither opens router ports nor enrolls devices in
+a VPN account. Do not publish the server's SSH port to make setup appear to work.
+
+To revoke a node, remove its registry entry atomically and remove its dedicated
+key line (identified by the node ID) from `authorized_keys`. Stop its active SSH
+connection too if immediate disconnection is required: removing a key alone does
+not terminate existing sessions. Heartbeat admission is revoked immediately;
+previous node availability may remain visible for up to 30 seconds. Other nodes,
+chat credentials, Jano and music do not need to be changed.
+
+Windows/macOS code paths have automated checks but still need native-device trials.

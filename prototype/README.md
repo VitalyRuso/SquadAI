@@ -1,5 +1,9 @@
 # SquadAI v0.1.0
 
+To contribute a PC to the shared coordinator, use the [guided node setup](NODE_SETUP.md)
+instead of the local single-user launcher below. It supports Linux, Windows and
+macOS, with server-approved invitations and per-device credentials.
+
 ## Local AI trial (this branch)
 
 The runnable chat in this folder connects to a real inference server. The separate
@@ -68,8 +72,8 @@ worker setup below is a trusted-network prototype, not a production multi-user s
 
 The Ubuntu pilot uses personal tokens and ownership checks through `CHAT_USERS`;
 see [deployment instructions](deploy/README.md). The legacy `CHAT_AUTH_TOKEN` mode
-still gives all holders the same chat access. Durable queued jobs, lease recovery
-and independent per-device credentials remain pending. An always-on coordinator
+still gives all holders the same chat access. Guided enrollment now provides
+independent per-device credentials. Durable queued jobs and lease recovery remain pending. An always-on coordinator
 keeps the web available; it cannot answer if every inference node is unavailable.
 No public domain or tunnel is configured by the local launcher.
 
@@ -251,7 +255,7 @@ The automated tests use a mock OpenAI-compatible server and mocked GPU detection
 
 ### Build verification
 
-The local-AI branch passes 20 Python prototype tests and 6 root scheduler simulation
+The local-AI branch passes 35 Python prototype tests and 6 root scheduler simulation
 tests. Real Ollama inference and follow-up context were checked on an RTX 5070;
 the Ubuntu gateway and HTTPS chat were exercised from a browser. Windows GPUs,
 additional nodes, queue recovery and full production load remain unvalidated.

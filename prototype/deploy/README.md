@@ -1,5 +1,8 @@
 # Ubuntu pilot deployment
 
+For new contributors, use the [cross-platform onboarding wizard](../NODE_SETUP.md).
+It generates a public request on the PC and a private invitation after server approval.
+
 This is a small trusted-user pilot, not the complete production architecture in
 `docs/`. The gateway serves the existing real chat UI. The root `web/` stays a demo.
 
@@ -65,8 +68,9 @@ GPU_MODEL=RTX 5070 (12 GB)
 Supervise the SSH tunnel, Ollama and worker with user systemd services. Enable
 user lingering if they should survive logout. Only the tunnel reconnects; failed
 inference remains an explicit chat retry, never an automatic duplicate generation.
-Each additional PC needs a distinct node ID and forwarding port. For the later
-multi-PC rollout, use the planned private VPN and per-device revocable credentials.
+For additional PCs, use the [guided enrollment](../NODE_SETUP.md), which assigns
+a distinct node ID, forwarding port and revocable credential. Remote homes still
+need a reachable private network route.
 
 ## Web access
 
@@ -83,6 +87,6 @@ both units and enable `squadai-backup.timer`. This retains a single latest snaps
 on the same disk; copy backups off-host and test restoration before relying on it.
 
 Still pending before calling this full production: durable queue and restart/lease
-recovery, independent per-device credentials, off-host backups and restore drills,
+recovery, off-host backups and restore drills,
 resource quotas and measured interruption behavior. The web stays online on Ubuntu;
 answers require an available GPU PC. Health polling can lag by up to 30 seconds.

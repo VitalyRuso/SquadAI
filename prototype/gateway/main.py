@@ -127,6 +127,10 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
         path = ROOT / path
     db = Database(path)
     worker_token = os.getenv("AUTH_TOKEN", "") if worker_token is None else worker_token
+    registry_setting = os.getenv("NODE_CREDENTIALS_FILE", "").strip()
+    registry_path = Path(registry_setting) if registry_setting else None
+    if registry_path is not None and not registry_path.is_absolute():
+        registry_path = ROOT / registry_path
     chat_token = os.getenv("CHAT_AUTH_TOKEN", "") if chat_token is None else chat_token
     users = json.loads(os.getenv("CHAT_USERS", "{}"))
     if (not isinstance(users, dict) or any(not isinstance(name, str) or not name
@@ -150,7 +154,7 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
 
     @asynccontextmanager
     async def lifespan(app):
-        if not worker_token:
+        if not worker_token and registry_path is None:
             raise RuntimeError("AUTH_TOKEN must be configured before starting the gateway.")
         if not allowed_hosts:
             raise RuntimeError("ALLOWED_NODE_HOSTS must contain the IP addresses of the GPU workers.")
@@ -178,10 +182,6 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("ALLOWED_HTTP_HOSTS", "*").split(","))
     app.add_middleware(BodyLimitMiddleware)
-
-    async def require_worker(authorization: Annotated[str | None, Header()] = None):
-        if not authenticate(worker_token, authorization):
-            raise HTTPException(401, "Invalid worker token.", headers={"WWW-Authenticate": "Bearer"})
 
     async def require_chat_access(authorization: Annotated[str | None, Header()] = None):
         if users:
@@ -218,8 +218,27 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
         errors = [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": "Invalid request.", "errors": errors})
 
-    @app.post("/api/nodes/heartbeat", dependencies=[Depends(require_worker)])
-    async def heartbeat(payload: Heartbeat):
+    @app.post("/api/nodes/heartbeat")
+    async def heartbeat(payload: Heartbeat, authorization: Annotated[str | None, Header()] = None):
+        if registry_path is not None:
+            try:
+                # Read atomically replaced credentials each time so revocation needs no restart.
+                raw = await asyncio.to_thread(registry_path.read_text, encoding="utf-8")
+                registry = json.loads(raw)
+                if (not isinstance(registry, dict) or any(not isinstance(value, dict)
+                        or not isinstance(value.get("token"), str) or len(value["token"]) < 32
+                        or not isinstance(value.get("endpoint_url"), str) for value in registry.values())):
+                    raise ValueError("Invalid node credential registry")
+                credential = registry.get(payload.node_id)
+            except (OSError, ValueError):
+                raise HTTPException(503, "Node admission registry is unavailable.") from None
+            if credential is None or not authenticate(credential["token"], authorization):
+                raise HTTPException(401, "Invalid node credential.", headers={"WWW-Authenticate": "Bearer"})
+            endpoint = validate_endpoint(payload.endpoint_url, allowed_hosts)
+            if endpoint != credential["endpoint_url"]:
+                raise HTTPException(403, "This credential is not authorized for that inference endpoint.")
+        elif not authenticate(worker_token, authorization):
+            raise HTTPException(401, "Invalid worker token.", headers={"WWW-Authenticate": "Bearer"})
         data = payload.model_dump()
         data["endpoint_url"] = validate_endpoint(data["endpoint_url"], allowed_hosts)
         return await asyncio.to_thread(db.heartbeat, data)

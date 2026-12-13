@@ -14,6 +14,10 @@ spec.loader.exec_module(worker)
 
 
 class WorkerTests(unittest.TestCase):
+    def test_macos_auto_mode_withholds_capacity_until_explicit_consent(self):
+        with patch.object(worker.platform, "system", return_value="Darwin"):
+            self.assertEqual(worker.auto_status(set(), 35)[0], "in_game")
+
     def test_game_process_takes_precedence(self):
         with patch.object(worker, "running_game", return_value=True), patch.object(worker, "nvidia_usage") as gpu:
             self.assertEqual(worker.auto_status(set(), 35)[0], "in_game")

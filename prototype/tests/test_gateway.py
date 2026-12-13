@@ -35,7 +35,8 @@ class GatewayTests(unittest.TestCase):
         self.slow = False
         self.models = ["test-model"]
         self.env = patch.dict(os.environ, {"LLM_MODEL": "", "LLM_API_KEY": "", "INFERENCE_TIMEOUT_SECONDS": "2",
-                                          "CONTEXT_TOKENS": "0", "ALLOWED_HTTP_HOSTS": "*", "CHAT_USERS": "{}"})
+                                          "CONTEXT_TOKENS": "0", "ALLOWED_HTTP_HOSTS": "*", "CHAT_USERS": "{}",
+                                          "NODE_CREDENTIALS_FILE": ""})
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -242,6 +243,26 @@ class GatewayTests(unittest.TestCase):
         response = self.client.post(f"/api/chats/{chat}/message", headers=CHAT, content=chunks())
         self.assertEqual(response.status_code, 413)
         self.assertEqual(self.history(chat), [])
+
+    def test_device_credential_is_bound_to_node_endpoint_and_revocable(self):
+        import json
+        registry = Path(self.temp.name) / "nodes.json"
+        credential = {"Authorization": "Bearer " + "n" * 32}
+        registry.write_text(json.dumps({"gpu-1": {"token": "n" * 32, "endpoint_url": "http://192.168.1.101:8080"}}))
+        with patch.dict(os.environ, {"NODE_CREDENTIALS_FILE": str(registry)}):
+            app = create_app(self.db, "worker-secret", "chat-secret", ["192.168.1.101", "192.168.1.102"])
+        with TestClient(app) as client:
+            self.assertEqual(client.post("/api/nodes/heartbeat", json=node(), headers=credential).status_code, 200)
+            self.assertEqual(client.post("/api/nodes/heartbeat", json=node(node_id="gpu-2"), headers=credential).status_code, 401)
+            self.assertEqual(client.post("/api/nodes/heartbeat", json=node(ip="192.168.1.102"), headers=credential).status_code, 403)
+            self.assertEqual(client.post("/api/nodes/heartbeat", json=node(), headers=WORKER).status_code, 401)
+            self.assertEqual(client.get("/api/chats", headers=credential).status_code, 401)
+            registry.write_text("{}")
+            self.assertEqual(client.post("/api/nodes/heartbeat", json=node(), headers=credential).status_code, 401)
+            registry.write_text("broken JSON")
+            self.assertEqual(client.post("/api/nodes/heartbeat", json=node(), headers=credential).status_code, 503)
+            registry.unlink()
+            self.assertEqual(client.post("/api/nodes/heartbeat", json=node(), headers=credential).status_code, 503)
 
 
 if __name__ == "__main__":
