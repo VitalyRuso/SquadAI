@@ -3,6 +3,7 @@
 import asyncio
 import hmac
 import ipaddress
+import json
 import logging
 import os
 import time
@@ -17,6 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 try:
@@ -27,6 +29,40 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 log = logging.getLogger("uvicorn.error")
+SYSTEM_PROMPT = (
+    "You are SquadAI, a helpful general-purpose assistant. Reply in the user's language. "
+    "Be clear and honest about uncertainty. You have no tools, web browsing, file access or PC control. "
+    "Never claim to have searched, verified sources, run code or performed actions. "
+    "For model identity, the application metadata is authoritative; do not guess hardware or model names."
+)
+
+
+class BodyLimitMiddleware:
+    """Bound buffered API input, including requests without Content-Length."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"}:
+            return await self.app(scope, receive, send)
+        buffered = []
+        size = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            size += len(message.get("body", b""))
+            if size > 262144:
+                return await JSONResponse(status_code=413, content={"detail": "Request body exceeds 256 KiB."})(scope, receive, send)
+            buffered.append(message)
+            if not message.get("more_body", False):
+                break
+
+        async def replay():
+            return buffered.pop(0) if buffered else await receive()
+
+        await self.app(scope, replay, send)
 
 
 class Heartbeat(BaseModel):
@@ -92,6 +128,13 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
     db = Database(path)
     worker_token = os.getenv("AUTH_TOKEN", "") if worker_token is None else worker_token
     chat_token = os.getenv("CHAT_AUTH_TOKEN", "") if chat_token is None else chat_token
+    users = json.loads(os.getenv("CHAT_USERS", "{}"))
+    if (not isinstance(users, dict) or any(not isinstance(name, str) or not name
+            or not isinstance(token, str) or len(token) < 32 for name, token in users.items())
+            or len(set(users.values())) != len(users)):
+        raise ValueError("CHAT_USERS must map unique user names to distinct tokens of at least 32 characters.")
+    if users and chat_token:
+        raise ValueError("Use either CHAT_USERS or CHAT_AUTH_TOKEN, not both.")
     allowed_hosts = (os.getenv("ALLOWED_NODE_HOSTS", "").split(",") if allowed_hosts is None else allowed_hosts)
     allowed_hosts = {str(ipaddress.ip_address(host.strip())) for host in allowed_hosts if host.strip()}
     model_override = os.getenv("LLM_MODEL", "").strip()
@@ -99,7 +142,10 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
     inference_timeout = float(os.getenv("INFERENCE_TIMEOUT_SECONDS", "180"))
     max_history_chars = int(os.getenv("MAX_HISTORY_CHARS", "120000"))
     max_tokens = int(os.getenv("MAX_OUTPUT_TOKENS", "2048"))
-    if inference_timeout <= 0 or max_history_chars < 32000 or max_tokens <= 0:
+    context_tokens = int(os.getenv("CONTEXT_TOKENS", "0"))
+    reasoning = os.getenv("LLM_REASONING_EFFORT", "").strip()
+    if (inference_timeout <= 0 or max_history_chars <= 0 or max_tokens <= 0
+            or context_tokens < 0 or (context_tokens and context_tokens <= max_tokens)):
         raise ValueError("Invalid inference limits.")
 
     @asynccontextmanager
@@ -108,7 +154,7 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
             raise RuntimeError("AUTH_TOKEN must be configured before starting the gateway.")
         if not allowed_hosts:
             raise RuntimeError("ALLOWED_NODE_HOSTS must contain the IP addresses of the GPU workers.")
-        if not chat_token:
+        if not chat_token and not users:
             log.warning("CHAT_AUTH_TOKEN is unset; anyone with network access can use the chat API.")
         await asyncio.to_thread(db.initialize)
         app.state.chat_locks = set()
@@ -130,14 +176,22 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
 
     app = FastAPI(title="SquadAI", version="0.1.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("ALLOWED_HTTP_HOSTS", "*").split(","))
+    app.add_middleware(BodyLimitMiddleware)
 
     async def require_worker(authorization: Annotated[str | None, Header()] = None):
         if not authenticate(worker_token, authorization):
             raise HTTPException(401, "Invalid worker token.", headers={"WWW-Authenticate": "Bearer"})
 
     async def require_chat_access(authorization: Annotated[str | None, Header()] = None):
+        if users:
+            for name, token in users.items():
+                if authenticate(token, authorization):
+                    return name
+            raise HTTPException(401, "A valid personal access token is required.", headers={"WWW-Authenticate": "Bearer"})
         if chat_token and not authenticate(chat_token, authorization):
             raise HTTPException(401, "A valid chat access token is required.", headers={"WWW-Authenticate": "Bearer"})
+        return "local"
 
     @app.middleware("http")
     async def security_headers(request, call_next):
@@ -178,29 +232,35 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
                             node["endpoint_url"] in request.app.state.reserved_endpoints)
         return nodes
 
+    @app.get("/api/runtime", dependencies=[Depends(require_chat_access)])
+    async def runtime():
+        return {"configured_model": model_override or None, "context_tokens": context_tokens or None,
+                "max_output_tokens": max_tokens, "tools": [], "streaming": False}
+
     @app.get("/api/chats", dependencies=[Depends(require_chat_access)])
-    async def list_chats():
-        return await asyncio.to_thread(db.list_chats)
+    async def list_chats(owner: str = Depends(require_chat_access)):
+        return await asyncio.to_thread(db.list_chats, owner)
 
     @app.post("/api/chats", status_code=201, dependencies=[Depends(require_chat_access)])
-    async def create_chat():
-        return await asyncio.to_thread(db.create_chat)
+    async def create_chat(owner: str = Depends(require_chat_access)):
+        return await asyncio.to_thread(db.create_chat, owner)
 
     @app.delete("/api/chats/{chat_id}", status_code=204, dependencies=[Depends(require_chat_access)])
-    async def delete_chat(chat_id: str, request: Request):
+    async def delete_chat(chat_id: str, request: Request, owner: str = Depends(require_chat_access)):
+        await asyncio.to_thread(db.get_chat_model, chat_id, owner)
         locks = request.app.state.chat_locks
         if chat_id in locks:
             raise HTTPException(409, "This chat is processing a message.")
         locks.add(chat_id)
         try:
-            await asyncio.to_thread(db.delete_chat, chat_id)
+            await asyncio.to_thread(db.delete_chat, chat_id, owner)
         finally:
             locks.discard(chat_id)
         return Response(status_code=204)
 
     @app.get("/api/chats/{chat_id}/messages", dependencies=[Depends(require_chat_access)])
-    async def messages(chat_id: str):
-        return await asyncio.to_thread(db.get_messages, chat_id)
+    async def messages(chat_id: str, owner: str = Depends(require_chat_access)):
+        return await asyncio.to_thread(db.get_messages, chat_id, owner)
 
     async def reserve_node(state):
         async with state.scheduler_lock:
@@ -218,29 +278,39 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
             state.last_assigned[node["node_id"]] = time.monotonic()
             return node
 
-    async def infer(state, node, history):
+    async def infer(state, node, history, pinned_model):
         base = validate_endpoint(node["endpoint_url"], allowed_hosts)
         client = state.client
         try:
             async with asyncio.timeout(inference_timeout):
-                model = model_override
-                if not model:
-                    response = await client.get(f"{base}/v1/models")
-                    response.raise_for_status()
-                    models = response.json().get("data", [])
-                    model = next((item["id"] for item in models if isinstance(item, dict)
-                                  and isinstance(item.get("id"), str) and item["id"]), None)
-                    if not model:
-                        raise ValueError("No model is advertised by the inference server.")
+                response = await client.get(f"{base}/v1/models")
+                response.raise_for_status()
+                models = [item["id"] for item in response.json().get("data", [])
+                          if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]]
+                model = pinned_model or model_override or next(iter(models), None)
+                if not model or model not in models:
+                    raise HTTPException(503, "The model required by this chat is not available on the selected node. No model was substituted.")
+                messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+                messages.extend({"role": m["role"], "content": m["content"]} for m in history)
+                # shortcut: conservative UTF-8 byte budget for Qwen ChatML; use its exact tokenizer for larger contexts.
+                if context_tokens and sum(len(m["content"].encode("utf-8")) + 64 for m in messages) + max_tokens > context_tokens:
+                    raise HTTPException(413, "This chat exceeds the conservative context budget. Start a new chat; no history was silently removed.")
                 response = await client.post(f"{base}/v1/chat/completions", json={
-                    "model": model, "messages": [{"role": m["role"], "content": m["content"]} for m in history],
+                    "model": model, "messages": messages,
                     "stream": False, "max_tokens": max_tokens,
+                    **({"reasoning_effort": reasoning} if reasoning else {}),
                 })
                 response.raise_for_status()
-                content = response.json()["choices"][0]["message"]["content"]
+                result = response.json()
+                if result.get("model", model) != model:
+                    raise ValueError("The inference server returned a different model identifier.")
+                choice = result["choices"][0]
+                content = choice["message"]["content"]
                 if not isinstance(content, str) or not content.strip():
                     raise ValueError("The inference server returned an empty or unsupported response.")
-                return content
+                if choice.get("finish_reason") == "length":
+                    content += "\n\n[SquadAI: output limit reached; ask to continue.]"
+                return content, model
         except (TimeoutError, httpx.TimeoutException):
             log.warning("Inference timed out on node %s.", node["node_id"])
             raise HTTPException(504, "The GPU did not respond before the inference timeout.") from None
@@ -249,19 +319,22 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
             raise HTTPException(502, "The GPU inference server could not return a valid reply.") from None
 
     @app.post("/api/chats/{chat_id}/message", dependencies=[Depends(require_chat_access)])
-    async def send_message(chat_id: str, payload: MessageInput, request: Request):
+    async def send_message(chat_id: str, payload: MessageInput, request: Request,
+                           owner: str = Depends(require_chat_access)):
         state = request.app.state
+        await asyncio.to_thread(db.get_chat_model, chat_id, owner)
         if chat_id in state.chat_locks:
             raise HTTPException(409, "This chat is already processing a message.")
         state.chat_locks.add(chat_id)
         node = None
         try:
-            user_message, history = await asyncio.to_thread(db.prepare_message, chat_id, payload.content, payload.retry)
+            user_message, history = await asyncio.to_thread(db.prepare_message, chat_id, payload.content, payload.retry, owner)
             if sum(len(m["content"]) for m in history) > max_history_chars:
                 raise HTTPException(413, "Conversation history exceeds the configured limit. Start a new chat.")
             node = await reserve_node(state)
-            content = await infer(state, node, history)
-            assistant = await asyncio.to_thread(db.save_assistant, chat_id, content, node["name"])
+            pinned_model = await asyncio.to_thread(db.get_chat_model, chat_id, owner)
+            content, model = await infer(state, node, history, pinned_model)
+            assistant = await asyncio.to_thread(db.save_assistant, chat_id, content, node["name"], model, owner)
             return {"user_message": user_message, "assistant_message": assistant}
         finally:
             if node is not None:

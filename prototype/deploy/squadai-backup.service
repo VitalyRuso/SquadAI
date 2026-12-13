@@ -1,0 +1,16 @@
+[Unit]
+Description=SquadAI online SQLite backup
+After=squadai-gateway.service
+
+[Service]
+Type=oneshot
+User=squadai
+Group=squadai
+UMask=0077
+ExecStart=/srv/apps/squadai/.venv/bin/python -c "import sqlite3; s=sqlite3.connect('file:/srv/apps/squadai/prototype/data/squadai.sqlite3?mode=ro', uri=True); d=sqlite3.connect('/srv/apps/squadai/prototype/data/backups/latest.sqlite3'); s.backup(d); d.close(); s.close()"
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+# SQLite may need to open WAL sidecars next to the read-only source connection.
+ReadWritePaths=/srv/apps/squadai/prototype/data

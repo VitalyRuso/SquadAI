@@ -1,9 +1,12 @@
 """Unit tests cover detection policy without requiring a physical GPU."""
 
 import importlib.util
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import httpx
 
 spec = importlib.util.spec_from_file_location("worker", Path(__file__).resolve().parents[1] / "node-worker" / "worker.py")
 worker = importlib.util.module_from_spec(spec)
@@ -39,6 +42,39 @@ class WorkerTests(unittest.TestCase):
             instance.set_mode("in_game")
             self.assertEqual(instance.mode, "in_game")
             self.assertTrue(instance.wake.is_set())
+
+    def test_loopback_endpoint_requires_local_gateway(self):
+        env = {"GATEWAY_URL": "http://127.0.0.1:8765", "NODE_ID": "local", "NODE_NAME": "GPU", "GPU_MODEL": "GPU",
+               "LOCAL_LLM_URL": "http://127.0.0.1:11434", "NODE_ENDPOINT_URL": "http://127.0.0.1:11434", "AUTH_TOKEN": "secret"}
+        with patch.dict(worker.os.environ, env):
+            self.assertEqual(worker.Worker("auto").endpoint, env["NODE_ENDPOINT_URL"])
+            with patch.dict(worker.os.environ, {"GATEWAY_URL": "http://192.168.1.50:8000"}):
+                with self.assertRaises(ValueError):
+                    worker.Worker("auto")
+
+    def test_worker_checks_model_health_without_sending_worker_secret_to_inference(self):
+        env = {"GATEWAY_URL": "http://127.0.0.1:8765", "NODE_ID": "local", "NODE_NAME": "GPU", "GPU_MODEL": "GPU",
+               "LOCAL_LLM_URL": "http://127.0.0.1:11434", "NODE_ENDPOINT_URL": "http://127.0.0.1:11434",
+               "AUTH_TOKEN": "worker-secret", "LLM_API_KEY": "", "LLM_MODEL": "local-model"}
+        real_client = httpx.Client
+        for healthy in (False, True):
+            calls = []
+            def upstream(request):
+                calls.append(request)
+                if request.url.port == 11434:
+                    return httpx.Response(200, json={"data": [{"id": "local-model"}] if healthy else []})
+                return httpx.Response(200, json={})
+            with patch.dict(worker.os.environ, env):
+                instance = worker.Worker("online")
+                instance.wake.wait = lambda timeout: instance.stop.set()
+                with patch.object(worker.threading.Thread, "start"), patch.object(worker.httpx, "Client",
+                        side_effect=lambda **kwargs: real_client(transport=httpx.MockTransport(upstream), **kwargs)):
+                    instance.run()
+            self.assertNotIn("worker-secret", calls[0].headers.get("Authorization", ""))
+            self.assertEqual(len(calls), 2 if healthy else 1)
+            if healthy:
+                self.assertEqual(calls[1].headers["Authorization"], "Bearer worker-secret")
+                self.assertEqual(json.loads(calls[1].content)["status"], "online")
 
 
 if __name__ == "__main__":

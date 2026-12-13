@@ -2,6 +2,10 @@
 
 # 🧠 SquadAI
 
+> **Local AI trial:** see [prototype/README.md](prototype/README.md#local-ai-trial-this-branch)
+> to run the real chat with Ollama. The root `web/` and `demo/` interfaces still use
+> simulated responses. Multi-user production deployment remains pending.
+
 **One assistant. A whole squad behind it.**
 
 *A private, distributed AI workspace for a group of friends — three gaming PCs and a laptop provide compute, while an always-on Raspberry Pi coordinates jobs, accounts, power policies, and specialized agents.*

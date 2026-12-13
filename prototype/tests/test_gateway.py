@@ -33,14 +33,16 @@ class GatewayTests(unittest.TestCase):
         self.calls = []
         self.fail = False
         self.slow = False
-        self.env = patch.dict(os.environ, {"LLM_MODEL": "", "LLM_API_KEY": "", "INFERENCE_TIMEOUT_SECONDS": "2"})
+        self.models = ["test-model"]
+        self.env = patch.dict(os.environ, {"LLM_MODEL": "", "LLM_API_KEY": "", "INFERENCE_TIMEOUT_SECONDS": "2",
+                                          "CONTEXT_TOKENS": "0", "ALLOWED_HTTP_HOSTS": "*", "CHAT_USERS": "{}"})
         self.env.start()
         self.addCleanup(self.env.stop)
 
         async def upstream(request):
             import json
             if request.url.path == "/v1/models":
-                return httpx.Response(200, json={"data": [{"id": "test-model"}]})
+                return httpx.Response(200, json={"data": [{"id": model} for model in self.models]})
             self.calls.append(json.loads(request.content))
             if self.slow:
                 await asyncio.sleep(.2)
@@ -48,7 +50,8 @@ class GatewayTests(unittest.TestCase):
                 return httpx.Response(500, json={"error": "Simulated inference failure"})
             return httpx.Response(200, json={"choices": [{"message": {"content": "Test reply"}}]})
 
-        self.app = create_app(self.db, "worker-secret", "chat-secret", ["192.168.1.101", "192.168.1.102"], httpx.MockTransport(upstream))
+        self.transport = httpx.MockTransport(upstream)
+        self.app = create_app(self.db, "worker-secret", "chat-secret", ["192.168.1.101", "192.168.1.102"], self.transport)
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
@@ -93,8 +96,10 @@ class GatewayTests(unittest.TestCase):
         reply = self.send(chat, content="First message")
         self.assertEqual(reply.status_code, 200, reply.text)
         self.assertEqual(reply.json()["assistant_message"]["node_name"], "RX 9070 XT")
+        self.assertEqual(reply.json()["assistant_message"]["model_name"], "test-model")
         self.assertEqual(self.send(chat, content="Follow up").status_code, 200)
-        self.assertEqual([m["role"] for m in self.calls[-1]["messages"]], ["user", "assistant", "user"])
+        self.assertEqual([m["role"] for m in self.calls[-1]["messages"]], ["system", "user", "assistant", "user"])
+        self.assertIn("no tools", self.calls[-1]["messages"][0]["content"])
         self.assertEqual(self.calls[-1]["model"], "test-model")
         self.assertEqual(self.client.get("/api/chats", headers=CHAT).json()[0]["title"], "First message")
         self.assertEqual(len(self.history(chat)), 4)
@@ -158,6 +163,85 @@ class GatewayTests(unittest.TestCase):
         another = create_app(self.db, "worker-secret", "chat-secret", ["192.168.1.101"])
         with TestClient(another) as client:
             self.assertEqual(len(client.get(f"/api/chats/{chat}/messages", headers=CHAT).json()), 2)
+
+    def test_chat_model_is_pinned_and_missing_model_does_not_fall_back(self):
+        self.beat(); chat = self.create()
+        self.assertEqual(self.send(chat, content="First").status_code, 200)
+        self.models = ["different-model", "test-model"]
+        self.assertEqual(self.send(chat, content="Second").status_code, 200)
+        self.assertEqual(self.calls[-1]["model"], "test-model")
+        self.models = ["different-model"]
+        self.assertEqual(self.send(chat, content="Third").status_code, 503)
+        self.assertEqual(len(self.calls), 2)
+        self.models = ["test-model"]
+        self.assertEqual(self.send(chat, retry=True).status_code, 200)
+
+    def test_old_database_migration_preserves_messages(self):
+        from gateway.database import Database
+        old = Path(self.temp.name) / "old.sqlite3"
+        with closing(sqlite3.connect(old)) as db:
+            db.executescript("""
+                CREATE TABLE chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL);
+                CREATE TABLE messages (id INTEGER PRIMARY KEY, chat_id TEXT NOT NULL, role TEXT NOT NULL,
+                                       content TEXT NOT NULL, node_name TEXT, created_at TEXT NOT NULL);
+                INSERT INTO chats VALUES ('old', 'Saved chat', '2026-01-01');
+                INSERT INTO messages VALUES (1, 'old', 'user', 'Keep me', NULL, '2026-01-01');
+            """)
+        upgraded = Database(old)
+        upgraded.initialize(); upgraded.initialize()
+        self.assertEqual(upgraded.get_messages("old")[0]["content"], "Keep me")
+        self.assertIsNone(upgraded.get_chat_model("old"))
+
+    def test_context_limit_keeps_history_and_makes_no_inference_call(self):
+        with patch.dict(os.environ, {"CONTEXT_TOKENS": "4096", "MAX_OUTPUT_TOKENS": "1024"}):
+            app = create_app(self.db, "worker-secret", "chat-secret", ["192.168.1.101"],
+                             self.transport)
+        with TestClient(app) as client:
+            client.post("/api/nodes/heartbeat", json=node(), headers=WORKER)
+            chat = client.post("/api/chats", headers=CHAT).json()["id"]
+            response = client.post(f"/api/chats/{chat}/message", headers=CHAT, json={"content": "á" * 2000})
+            self.assertEqual(response.status_code, 413)
+            history = client.get(f"/api/chats/{chat}/messages", headers=CHAT).json()
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["content"], "á" * 2000)
+            self.assertFalse(self.calls)
+
+    def test_local_host_allowlist_blocks_rebinding(self):
+        with patch.dict(os.environ, {"ALLOWED_HTTP_HOSTS": "127.0.0.1,localhost"}):
+            app = create_app(self.db, "worker-secret", "chat-secret", ["127.0.0.1"])
+        with TestClient(app, base_url="http://localhost") as client:
+            self.assertEqual(client.get("/").status_code, 200)
+            self.assertEqual(client.get("/", headers={"Host": "untrusted.example"}).status_code, 400)
+
+    def test_personal_tokens_isolate_chats_and_cannot_be_used_as_worker_tokens(self):
+        import json
+        alice = {"Authorization": "Bearer " + "a" * 32}
+        bob = {"Authorization": "Bearer " + "b" * 32}
+        with patch.dict(os.environ, {"CHAT_USERS": json.dumps({"alice": "a" * 32, "bob": "b" * 32})}):
+            app = create_app(self.db, "worker-secret", "", ["192.168.1.101"], self.transport)
+        with TestClient(app) as client:
+            chat = client.post("/api/chats", headers=alice).json()["id"]
+            self.assertEqual(client.get("/api/chats", headers=bob).json(), [])
+            self.assertEqual(client.get(f"/api/chats/{chat}/messages", headers=bob).status_code, 404)
+            self.assertEqual(client.delete(f"/api/chats/{chat}", headers=bob).status_code, 404)
+            self.assertEqual(client.post(f"/api/chats/{chat}/message", headers=bob, json={"content": "Intrude"}).status_code, 404)
+            self.assertEqual(client.post("/api/nodes/heartbeat", headers=alice, json=node()).status_code, 401)
+            self.assertEqual(client.get("/api/chats").status_code, 401)
+            client.post("/api/nodes/heartbeat", headers=WORKER, json=node())
+            self.assertEqual(client.post(f"/api/chats/{chat}/message", headers=alice, json={"content": "My chat"}).status_code, 200)
+            self.assertEqual(len(client.get(f"/api/chats/{chat}/messages", headers=alice).json()), 2)
+            self.assertEqual(client.get(f"/api/chats/{chat}/messages", headers=bob).status_code, 404)
+
+    def test_oversized_chunked_body_is_rejected_before_chat_write(self):
+        chat = self.create()
+        def chunks():
+            yield b'{"content":"'
+            for _ in range(5):
+                yield b'x' * 65536
+            yield b'"}'
+        response = self.client.post(f"/api/chats/{chat}/message", headers=CHAT, content=chunks())
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(self.history(chat), [])
 
 
 if __name__ == "__main__":

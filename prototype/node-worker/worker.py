@@ -133,7 +133,10 @@ class Worker:
         self.gpu = required("GPU_MODEL")
         self.local_url = origin(required("LOCAL_LLM_URL"), "LOCAL_LLM_URL")
         self.endpoint = origin(os.getenv("NODE_ENDPOINT_URL", "").strip() or self.local_url, "NODE_ENDPOINT_URL")
-        if urlsplit(self.endpoint).hostname in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "::"}:
+        loopback = {"localhost", "127.0.0.1", "::1"}
+        endpoint_host = urlsplit(self.endpoint).hostname
+        if (endpoint_host in {"0.0.0.0", "::"}
+                or (endpoint_host in loopback and urlsplit(self.gateway).hostname not in loopback)):
             raise ValueError("NODE_ENDPOINT_URL must be reachable from the gateway, not a local-only address.")
         self.token = required("AUTH_TOKEN")
         self.threshold = float(os.getenv("GPU_THRESHOLD", "35"))
@@ -182,6 +185,20 @@ class Worker:
                         self.wake.clear()
                         mode = self.mode
                     status, reason = auto_status(self.game_names, self.threshold) if mode == "auto" else (mode, "Manual override")
+                    if status == "online":
+                        try:
+                            key = os.getenv("LLM_API_KEY", "")
+                            health = client.get(self.local_url + "/v1/models",
+                                                headers={"Authorization": f"Bearer {key}" if key else ""})
+                            health.raise_for_status()
+                            models = {item["id"] for item in health.json().get("data", [])}
+                            if not models or (os.getenv("LLM_MODEL") and os.environ["LLM_MODEL"] not in models):
+                                raise ValueError("No models installed")
+                        except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
+                            # Stop advertising capacity while the inference service is unavailable.
+                            log.warning("Inference server unavailable; withholding heartbeat.")
+                            self.wake.wait(HEARTBEAT_SECONDS)
+                            continue
                     with self.lock:
                         # A console command arriving during detection takes precedence immediately.
                         if self.mode != mode:

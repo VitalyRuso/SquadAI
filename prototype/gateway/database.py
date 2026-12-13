@@ -66,50 +66,56 @@ class Database:
                     last_seen TEXT NOT NULL
                 );
             """)
+            # Existing chats survive upgrading from the original prototype.
+            for table, column in (("messages", "model_name"), ("chats", "model_name")):
+                if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+            if "owner" not in {row[1] for row in db.execute("PRAGMA table_info(chats)")}:
+                db.execute("ALTER TABLE chats ADD COLUMN owner TEXT NOT NULL DEFAULT 'local'")
 
-    def create_chat(self):
-        chat = {"id": str(uuid4()), "title": "New chat", "created_at": utc_now()}
+    def create_chat(self, owner="local"):
+        chat = {"id": str(uuid4()), "title": "New chat", "created_at": utc_now(), "owner": owner}
         with self.connect() as db:
-            db.execute("INSERT INTO chats(id, title, created_at) VALUES (:id, :title, :created_at)", chat)
+            db.execute("INSERT INTO chats(id, title, created_at, owner) VALUES (:id, :title, :created_at, :owner)", chat)
         return chat
 
-    def list_chats(self):
+    def list_chats(self, owner="local"):
         with self.connect() as db:
             return [dict(row) for row in db.execute(
-                """SELECT c.* FROM chats c ORDER BY COALESCE(
+                """SELECT c.* FROM chats c WHERE c.owner = ? ORDER BY COALESCE(
                     (SELECT MAX(m.created_at) FROM messages m WHERE m.chat_id = c.id),
-                    c.created_at) DESC, c.id""")]
+                    c.created_at) DESC, c.id""", (owner,))]
 
-    def delete_chat(self, chat_id):
+    def delete_chat(self, chat_id, owner="local"):
         with self.connect() as db:
-            if not db.execute("DELETE FROM chats WHERE id = ?", (chat_id,)).rowcount:
+            if not db.execute("DELETE FROM chats WHERE id = ? AND owner = ?", (chat_id, owner)).rowcount:
                 raise ChatNotFound
 
     @staticmethod
-    def require_chat(db, chat_id):
-        if db.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone() is None:
+    def require_chat(db, chat_id, owner="local"):
+        if db.execute("SELECT 1 FROM chats WHERE id = ? AND owner = ?", (chat_id, owner)).fetchone() is None:
             raise ChatNotFound
 
-    def get_messages(self, chat_id):
+    def get_messages(self, chat_id, owner="local"):
         with self.connect() as db:
             db.execute("BEGIN")
-            self.require_chat(db, chat_id)
+            self.require_chat(db, chat_id, owner)
             return [dict(row) for row in db.execute(
                 "SELECT * FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,))]
 
     @staticmethod
-    def insert_message(db, chat_id, role, content, node_name=None):
+    def insert_message(db, chat_id, role, content, node_name=None, model_name=None):
         message = {"chat_id": chat_id, "role": role, "content": content,
-                   "node_name": node_name, "created_at": utc_now()}
-        cursor = db.execute("""INSERT INTO messages(chat_id, role, content, node_name, created_at)
-            VALUES (:chat_id, :role, :content, :node_name, :created_at)""", message)
+                   "node_name": node_name, "model_name": model_name, "created_at": utc_now()}
+        cursor = db.execute("""INSERT INTO messages(chat_id, role, content, node_name, model_name, created_at)
+            VALUES (:chat_id, :role, :content, :node_name, :model_name, :created_at)""", message)
         return {"id": cursor.lastrowid, **message}
 
-    def prepare_message(self, chat_id, content, retry):
+    def prepare_message(self, chat_id, content, retry, owner="local"):
         """Save a new user turn or reuse an unanswered turn, returning a stable history."""
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            self.require_chat(db, chat_id)
+            self.require_chat(db, chat_id, owner)
             history = [dict(row) for row in db.execute(
                 "SELECT * FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,))]
             if retry:
@@ -127,10 +133,17 @@ class Database:
             history.append(message)
             return message, history
 
-    def save_assistant(self, chat_id, content, node_name):
+    def get_chat_model(self, chat_id, owner="local"):
         with self.connect() as db:
-            self.require_chat(db, chat_id)
-            return self.insert_message(db, chat_id, "assistant", content, node_name)
+            self.require_chat(db, chat_id, owner)
+            return db.execute("SELECT model_name FROM chats WHERE id = ?", (chat_id,)).fetchone()[0]
+
+    def save_assistant(self, chat_id, content, node_name, model_name, owner="local"):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.require_chat(db, chat_id, owner)
+            db.execute("UPDATE chats SET model_name = COALESCE(model_name, ?) WHERE id = ?", (model_name, chat_id))
+            return self.insert_message(db, chat_id, "assistant", content, node_name, model_name)
 
     def heartbeat(self, node):
         record = {**node, "last_seen": utc_now()}

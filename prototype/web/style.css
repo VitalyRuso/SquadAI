@@ -47,7 +47,7 @@ h1 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; min-width: 0; overfl
 .message { margin: 0 0 24px; }
 .message.user { display: flex; flex-direction: column; align-items: flex-end; }
 .message.assistant { display: flex; flex-direction: column; align-items: flex-start; }
-.meta { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 8px; color: var(--muted); font-size: 12px; }
 .gpu-tag { background: #222638; border: 1px solid #343952; color: #bdbbff; padding: 3px 7px; border-radius: 5px; }
 .bubble { max-width: 100%; min-width: 0; line-height: 1.65; overflow-wrap: anywhere; }
 .user .bubble { background: #282a38; border: 1px solid #34364a; border-radius: 14px 14px 4px 14px; padding: 12px 16px; white-space: pre-wrap; }

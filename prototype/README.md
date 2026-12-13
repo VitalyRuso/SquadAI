@@ -1,5 +1,80 @@
 # SquadAI v0.1.0
 
+## Local AI trial (this branch)
+
+The runnable chat in this folder connects to a real inference server. The separate
+root `web/` and `demo/` folders remain simulations and are not used by this launcher.
+There are no specialist agents, web search, uploads or PC control in this trial.
+
+From the repository root, with Python 3.11+ and Ollama installed:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r prototype/gateway/requirements.txt -r prototype/node-worker/requirements.txt
+ollama serve
+```
+
+Keep Ollama running, then in another terminal:
+
+```bash
+ollama pull qwen3.5:9b
+ollama create squadai-qwen3.5:9b-8k -f prototype/Modelfile
+.venv/bin/python prototype/run_local.py
+```
+
+If the Ollama registry download is unavailable, the text-only Q4_K_M build from
+[Unsloth on Hugging Face](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF)
+can be imported with a private Modelfile whose `FROM` is the downloaded GGUF path
+and whose `PARAMETER num_ctx` is 8192. Use the same `squadai-qwen3.5:9b-8k` name.
+The initial test PC uses this alternative build; its SHA-256 is
+`03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8`.
+Verify the download against the publisher's file metadata before import. This
+variant has no image projector; this release accepts text only.
+
+Open http://127.0.0.1:8765. The launcher creates `prototype/.env.local` with a random
+worker token (file mode 0600), starts the existing worker and gateway, and stops
+the worker when the gateway exits. The inference service remains independent.
+Edit `NODE_NAME` and `GPU_MODEL` in that private file to label your actual machine;
+the defaults deliberately make no claim about GPU hardware. Availability checks
+run every 10 seconds; the gateway expires stale nodes after 30 seconds. Wait for
+the first heartbeat before sending a message. The local worker supports NVIDIA
+utilization detection on Linux, but its game-process list targets Windows; it
+cannot guarantee immediate game detection or interrupt a running generation.
+
+The launcher binds only to loopback and rejects non-local URLs and HTTP Host headers.
+It is a **single-user trial**, with no chat login by default. Other local processes
+can access it. Do not expose this launcher through a public tunnel or reverse proxy.
+The database is `prototype/data/local.sqlite3`, excluded from Git. Existing databases
+are upgraded additively to store the model identifier without deleting messages.
+Local settings, histories and model files must never be committed.
+
+Responses show the node and exact requested model identifier. A chat pins its model
+after its first successful answer; a missing model causes an error instead of a
+silent substitution. General-assistant instructions are in `gateway/main.py`.
+The local model uses an 8192-token context and requests at most 1024 output tokens,
+with thinking disabled for this first trial. The gateway applies a conservative
+UTF-8 byte budget plus message overhead for Qwen ChatML, not an exact token count.
+It rejects oversized histories without deleting or silently trimming them.
+Responses are non-streaming; reaching the output limit is labelled explicitly.
+The model is a starting candidate, not claimed equivalent to frontier hosted models.
+
+### Next: Ubuntu coordinator
+
+Run the web and gateway continuously on Ubuntu with a dedicated service user and
+systemd, using a reliable local SQLite disk and backups. Ollama stays on GPU PCs.
+Replace loopback worker settings with reachable private VPN addresses and limit
+inference ports to the coordinator. Keep one gateway process. The existing remote
+worker setup below is a trusted-network prototype, not a production multi-user service.
+
+The Ubuntu pilot uses personal tokens and ownership checks through `CHAT_USERS`;
+see [deployment instructions](deploy/README.md). The legacy `CHAT_AUTH_TOKEN` mode
+still gives all holders the same chat access. Durable queued jobs, lease recovery
+and independent per-device credentials remain pending. An always-on coordinator
+keeps the web available; it cannot answer if every inference node is unavailable.
+No public domain or tunnel is configured by the local launcher.
+
+---
+
 A LAN-first distributed AI chat gateway for a Raspberry Pi and Windows GPU PCs. The gateway stores chats and routes complete conversation histories to one available OpenAI-compatible inference server at a time. GPU workers advertise availability; they do not train models, combine VRAM, or run the inference server themselves.
 
 ## Requirements
@@ -159,9 +234,9 @@ Errors use `{"detail":"English message"}`. HTTP 503 means no GPU is eligible (of
 - SQLite uses WAL, foreign keys, parameterized SQL and independent short transactions. Network operations do not hold SQLite transactions open.
 - A single gateway process reserves one inference endpoint per request and distributes requests to least-recently-assigned eligible nodes. Different GPUs can serve different conversations concurrently. One message is handled by one GPU; this is not model sharding or distributed tensor parallelism.
 - Heartbeats run every 10 seconds, status becomes offline after more than 30 seconds, and the UI polls every 5 seconds. `busy` is independent of the reported status. GPU utilization can classify the worker as In Game during its own inference. New scheduling stops when a node reports In Game, but an already-running request is not interrupted.
-- Worker heartbeats indicate the worker process is reachable, not that its LLM server is healthy. An unavailable inference server produces a recoverable gateway error. After an HTTP timeout or gateway restart, a remote inference server may still be completing an old request; a hard cross-process lease or cancellation protocol is outside v0.1.
+- Workers check the inference model list before advertising online capacity. Failure withholds heartbeats, so status expires within 30 seconds; this is not a continuous health guarantee. A later inference failure produces a recoverable gateway error. After an HTTP timeout or gateway restart, a remote inference server may still be completing an old request; a hard cross-process lease or cancellation protocol is outside v0.1.
 - Every message sends the complete stored conversation. `MAX_HISTORY_CHARS` is a gateway resource guard, not a tokenizer-aware context budget; choose a model with sufficient context, tune the guard, or start a fresh chat. `MAX_OUTPUT_TOKENS` limits requested generation length.
-- Chat access uses a shared token, not per-user accounts. Browser tokens are stored in session storage. Network traffic is plain HTTP in the sample; use HTTPS through a trusted reverse proxy or a private encrypted VPN on untrusted networks. Only configure trusted worker IPs; the endpoint allowlist limits arbitrary-host requests, not access to arbitrary services on those trusted hosts. The upstream inference server may not support its own authentication; restrict it at the firewall. Limit request rates and sizes at a reverse proxy if broader access is required.
+- Chat access supports personal tokens in `CHAT_USERS` with per-owner chat checks, or the legacy shared token. Browser tokens are stored in session storage. Network traffic is plain HTTP in the sample; use HTTPS through a trusted reverse proxy or a private encrypted VPN on untrusted networks. Only configure trusted worker IPs; the endpoint allowlist limits arbitrary-host requests, not access to arbitrary services on those trusted hosts. The upstream inference server may not support its own authentication; restrict it at the firewall. API bodies are capped at 256 KiB, including chunked requests. Add per-user rate quotas before expanding beyond the trusted pilot.
 - There is no automatic upstream retry, token streaming, model installation, GPU preemption or multi-gateway replication. A retry is an explicit user action. Back up the database using SQLite's online backup facility or stop the gateway before copying database files; do not copy only the main file during active WAL writes.
 
 ## Tests
@@ -176,4 +251,8 @@ The automated tests use a mock OpenAI-compatible server and mocked GPU detection
 
 ### Build verification
 
-During this build, all 12 Python tests passed and `node --check web/app.js` passed. A live Chromium smoke test could not run because the test environment blocked local HTTP navigation. No physical Windows GPUs or Raspberry Pi were available for hardware validation. Node.js is used only for the optional JavaScript syntax check, not for deployment.
+The local-AI branch passes 20 Python prototype tests and 6 root scheduler simulation
+tests. Real Ollama inference and follow-up context were checked on an RTX 5070;
+the Ubuntu gateway and HTTPS chat were exercised from a browser. Windows GPUs,
+additional nodes, queue recovery and full production load remain unvalidated.
+Node.js is used only for optional JavaScript syntax checks, not for deployment.

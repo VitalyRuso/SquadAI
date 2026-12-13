@@ -128,12 +128,13 @@ function renderMessages() {
     const article = el('article', `message ${message.role === 'user' ? 'user' : 'assistant'}`);
     const meta = el('div', 'meta'); meta.append(el('strong', '', message.role === 'user' ? 'You' : 'SquadAI'));
     if (message.node_name) meta.append(el('span', 'gpu-tag', message.node_name));
+    if (message.model_name) meta.append(el('span', 'gpu-tag', message.model_name));
     const bubble = el('div', 'bubble');
     if (message.role === 'user') bubble.textContent = message.content;
     else markdown(bubble, message.content);
     article.append(meta, bubble); feed.append(article);
   }
-  if (state.busy) feed.append(el('p', 'muted', 'Waiting for an available GPU to reply…'));
+  if (state.busy) feed.append(el('p', 'muted', 'Processing… The model may need to load. No streaming in this version.'));
   feed.scrollTop = feed.scrollHeight;
   updateControls();
 }
@@ -251,6 +252,9 @@ async function pollNodes() {
 async function initialize() {
   try {
     await refreshChats(); state.authenticated = true; $('lock').hidden = !state.token;
+    const runtime = await api('/runtime');
+    $('runtime').textContent = runtime.configured_model || 'Model selected by the gateway';
+    $('runtime').title = `Context: ${runtime.context_tokens || 'server default'} tokens · Output: ${runtime.max_output_tokens} tokens · Tools: none`;
     if ($('auth-dialog').open) $('auth-dialog').close();
     if (state.chats.length) { state.active = state.chats[0].id; await refreshMessages(); }
     renderChats(); renderMessages(); await pollNodes();

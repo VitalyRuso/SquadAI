@@ -1,0 +1,23 @@
+[Unit]
+Description=SquadAI chat gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=squadai
+Group=squadai
+WorkingDirectory=/srv/apps/squadai/prototype
+EnvironmentFile=/srv/apps/squadai/prototype/.env
+ExecStart=/srv/apps/squadai/.venv/bin/python -m uvicorn gateway.main:app --host 127.0.0.1 --port 8766 --workers 1 --no-access-log
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/apps/squadai/prototype/data
+
+[Install]
+WantedBy=multi-user.target
