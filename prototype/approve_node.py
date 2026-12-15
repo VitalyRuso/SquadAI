@@ -62,7 +62,7 @@ def approve(request, registry_path, authorized_keys, host_key, ssh_host, ssh_use
     return invite
 
 
-def issue_remote(node_id, registry_path, output):
+def issue_remote(node_id, registry_path, output=None, *, owner=None):
     import fcntl
     invite = {"version": 2, "node_id": node_id, "model": MODEL, "gateway": PUBLIC_GATEWAY,
               "worker_token": secrets.token_urlsafe(32)}
@@ -70,16 +70,23 @@ def issue_remote(node_id, registry_path, output):
     with registry_path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         registry = load_json(registry_path)
-        if node_id in registry or output.exists():
+        if node_id in registry or (output and output.exists()):
             raise ValueError("Node ID or output already exists. Choose a new one.")
         registry[node_id] = {"token": invite["worker_token"], "endpoint_url": f"pull://{node_id}"}
-        private_write(output, json.dumps(invite, indent=2) + "\n",
-                      owner=(output.parent.stat().st_uid, output.parent.stat().st_gid))
+        if owner:
+            if sum(entry.get("owner") == owner for entry in registry.values()) > 3 or len(registry) > 100:
+                raise ValueError("Node limit reached. Retire an old device first.")
+            registry[node_id]["owner"] = owner
+        if output:
+            private_write(output, json.dumps(invite, indent=2) + "\n",
+                          owner=(output.parent.stat().st_uid, output.parent.stat().st_gid))
         try:
             private_write(registry_path, json.dumps(registry, indent=2) + "\n")
         except OSError:
-            output.unlink()
+            if output:
+                output.unlink()
             raise
+    return invite
 
 
 def revoke_remote(node_id, registry_path):

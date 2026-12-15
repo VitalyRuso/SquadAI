@@ -3,6 +3,38 @@
 Downloading a repository never runs code automatically. Start the guided setup
 explicitly after cloning the branch containing this feature.
 
+## Open the shared chat
+
+Use the [shared web app](https://squadai-network.pages.dev/) directly if you
+only want to chat. For the Windows launcher, get the right branch in one step.
+
+```powershell
+git clone --branch feature/local-ai-chat https://github.com/VitalyRuso/SquadAI.git
+cd SquadAI
+.\squadai.cmd
+```
+
+You can also double-click `squadai.cmd`. On Linux and macOS run `./squadai`
+from the same checkout. Python 3.11+ is required for the launcher. Opening the
+web does not enroll a node or install Ollama. On later visits only the launcher
+is needed. Use `git pull --ff-only` on this branch to update the code.
+
+1. Enter your approved email and the eight-digit one-time sign-in code. Until
+   the sender is configured, the administrator can issue a code from
+   **Configurar acceso**. The personal token login remains available.
+2. Optional compute sharing requires a trusted account approved for enrollment.
+   Choose **Vincular PC** in the sidebar and paste the five-minute device code
+   into the launcher. Never send this code to someone else. The PC may see
+   assigned conversation histories. Each account can have up to three linked PCs.
+3. Follow the guided Ollama setup and choose automatic sharing, battery policy
+   and background startup if desired. Rerunning the launcher resumes a pending
+   installation. You can close it after background startup.
+4. Use **Compartir cómputo** to pause or resume assignment to each of your own
+   PCs. The server remembers the switch even across restarts. It does not kill a
+   running generation, stop Ollama, free memory immediately or override local
+   game, offline or battery restrictions. The local-only launcher on port 8765
+   has an independent switch for its own queue.
+
 ## From another home over HTTPS
 
 Ask the coordinator administrator for **one private invitation per PC**. This

@@ -89,3 +89,32 @@ dialog input { display: block; width: 100%; background: #101115; border: 1px sol
   .feed { padding: 18px 14px; }
   .composer-area { padding: 8px 12px 12px; }
 }
+
+dialog .brand-mark { margin-bottom: 18px; width: 40px; height: 40px; font-size: 20px; }
+dialog h2 { font-size: 23px; letter-spacing: -.5px; }
+dialog label { font-size: 13px; font-weight: 600; }
+dialog p { font-size: 14px; overflow-wrap: anywhere; }
+dialog::backdrop { backdrop-filter: blur(6px); }
+dialog .primary { color: #14142a; border: 0; background: var(--accent); }
+dialog .primary:hover { background: #c4c2ff; }
+dialog input[readonly] { color: var(--muted); }
+dialog output { display: block; padding: 14px; background: #101115; text-align: center; border-radius: 9px; font: 600 18px monospace; color: #cbc9ff; overflow-wrap: anywhere; }
+dialog .notice, #manual-code { margin-top: 12px; }
+.link { display: block; border: 0; background: none; color: var(--accent); margin: 12px auto 0; padding: 6px; font-size: 13px; }
+.link:hover { text-decoration: underline; }
+#my-pcs, #manual-form { border-top: 1px solid var(--border); padding-top: 14px; }
+#manual-form { margin-top: 20px; }
+#my-pcs { overflow-y: auto; max-height: 47%; }
+#my-pcs h2 { margin: 0 0 8px; }
+#share-help { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 4px 0 10px; }
+#pair, #settings { width: 100%; font-size: 13px; padding: 10px; }
+.device { display: flex; align-items: center; gap: 10px; padding: 9px 0; width: 100%; text-align: left; background: transparent; border: none; }
+.device span { min-width: 0; flex: 1; }
+.device strong, .device small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.device strong { font-size: 13px; }
+.device small { font-size: 12px; margin-top: 4px; color: var(--muted); }
+.device i { width: 40px; height: 24px; padding: 3px; border-radius: 14px; background: #454756; flex: none; }
+.device i::after { content: ''; display: block; height: 18px; width: 18px; border-radius: 50%; background: #fff; }
+.device[aria-checked=true] i { background: var(--accent); }
+.device[aria-checked=true] i::after { transform: translateX(16px); background: #17162d; }
+.device:focus-visible { outline-offset: -2px; }

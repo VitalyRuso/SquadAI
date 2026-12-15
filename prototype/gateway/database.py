@@ -66,6 +66,8 @@ class Database:
                     last_seen TEXT NOT NULL
                 );
             """)
+            if "sharing" not in {row[1] for row in db.execute("PRAGMA table_info(nodes)")}:
+                db.execute("ALTER TABLE nodes ADD COLUMN sharing INTEGER NOT NULL DEFAULT 1")
             # Existing chats survive upgrading from the original prototype.
             for table, column in (("messages", "model_name"), ("chats", "model_name")):
                 if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
@@ -154,11 +156,16 @@ class Database:
                 endpoint_url=excluded.endpoint_url, status=excluded.status, last_seen=excluded.last_seen""", record)
         return record
 
+    def set_sharing(self, node_id, enabled):
+        with self.connect() as db:
+            return db.execute("UPDATE nodes SET sharing = ? WHERE node_id = ?", (enabled, node_id)).rowcount
+
     def list_nodes(self):
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=OFFLINE_AFTER_SECONDS)
         with self.connect() as db:
             nodes = [dict(row) for row in db.execute("SELECT * FROM nodes ORDER BY name, node_id")]
         for node in nodes:
+            node["sharing"] = bool(node["sharing"])
             if datetime.fromisoformat(node["last_seen"]) < cutoff:
                 node["status"] = "offline"
         return nodes

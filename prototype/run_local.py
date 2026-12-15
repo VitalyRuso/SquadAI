@@ -36,6 +36,7 @@ def main():
     model = os.environ["LLM_MODEL"]
     if model not in installed or ":cloud" in model:
         raise SystemExit("Install the local model: ollama pull qwen3.5:9b; ollama create squadai-qwen3.5:9b-8k -f prototype/Modelfile")
+    os.environ["SQUADAI_LOCAL_TRIAL"] = "1"
     from gateway.main import app
     worker = subprocess.Popen([sys.executable, str(ROOT / "node-worker" / "worker.py"), "--mode", "auto"],
                               stdin=subprocess.DEVNULL)

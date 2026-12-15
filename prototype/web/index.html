@@ -1,50 +1,95 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>SquadAI — Local AI cluster</title>
-  <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <title>SquadAI · Chat</title>
+  <link rel="stylesheet" href="/style.css?v=2">
+  <script src="/app.js?v=2" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark" aria-hidden="true">S</span><strong>SquadAI</strong><span class="version">v0.1</span></div>
-    <div class="cluster"><span class="cluster-label">GPU cluster</span><div id="nodes" class="nodes" aria-label="GPU cluster status"><span class="muted">Connecting…</span></div></div>
-    <button id="lock" type="button" class="quiet" title="Clear access token" hidden>Lock</button>
+    <div class="cluster"><span class="cluster-label">Nodos</span><div id="nodes" class="nodes" aria-label="Estado de los nodos"><span class="muted">Conectando…</span></div></div>
+    <button id="lock" type="button" class="quiet" title="Cerrar sesión" hidden>Salir</button>
   </header>
   <div class="workspace">
-    <aside id="sidebar" class="sidebar" aria-label="Chat history">
-      <button id="new-chat" class="new-chat" type="button"><span aria-hidden="true">＋</span> New Chat</button>
-      <h2>Recent chats</h2>
-      <nav id="chats" aria-label="Recent chats"></nav>
-      <div class="sidebar-footer"><span class="local-dot"></span> Local network <span>·</span> SQLite history</div>
+    <aside id="sidebar" class="sidebar" aria-label="Historial">
+      <button id="new-chat" class="new-chat" type="button"><span aria-hidden="true">＋</span> Nuevo chat</button>
+      <h2>Conversaciones</h2>
+      <nav id="chats" aria-label="Conversaciones"></nav>
+      <section id="my-pcs" hidden aria-labelledby="share-title">
+        <h2 id="share-title">Compartir cómputo</h2>
+        <div id="devices"></div>
+        <p id="share-help">Pausar bloquea tareas nuevas. Una respuesta en curso puede terminar.</p>
+        <button id="pair" class="quiet" type="button" hidden>＋ Vincular PC</button>
+      </section>
+      <button id="settings" class="quiet" type="button" hidden>Configurar acceso</button>
     </aside>
     <main class="main">
-      <div class="chat-header"><button id="menu" class="quiet mobile-menu" type="button" aria-label="Toggle chat history" aria-expanded="false">☰</button><h1 id="chat-title">New chat</h1><span id="runtime" class="muted header-label">Connecting to model…</span></div>
-      <div id="feed" class="feed" role="log" aria-label="Conversation" aria-live="polite"></div>
+      <div class="chat-header"><button id="menu" class="quiet mobile-menu" type="button" aria-label="Mostrar historial" aria-expanded="false">☰</button><h1 id="chat-title">Nuevo chat</h1><span id="runtime" class="muted header-label">Conectando al modelo…</span></div>
+      <div id="feed" class="feed" role="log" aria-label="Conversación" aria-live="polite"></div>
       <div class="composer-area">
         <p id="notice" class="notice" role="status" hidden></p>
-        <div id="retry-area" class="retry-area" hidden><span>Last message is awaiting a reply.</span><button id="retry" type="button" class="quiet">Retry reply</button></div>
+        <div id="retry-area" class="retry-area" hidden><span>Hay un mensaje sin respuesta.</span><button id="retry" type="button" class="quiet">Reintentar</button></div>
         <form id="composer" class="composer">
-          <label for="prompt" class="sr-only">Message</label>
-          <textarea id="prompt" rows="2" maxlength="32000" placeholder="Message SquadAI…" required></textarea>
-          <button id="send" class="send" type="submit" aria-label="Send message">↑</button>
+          <label for="prompt" class="sr-only">Mensaje</label>
+          <textarea id="prompt" rows="2" maxlength="32000" placeholder="Escribe a SquadAI…" required></textarea>
+          <button id="send" class="send" type="submit" aria-label="Enviar mensaje">↑</button>
         </form>
-        <div class="composer-hint">Enter to send · Shift + Enter for a new line <span>Replies stay on your local cluster.</span></div>
+        <div class="composer-hint">Enter para enviar · Mayús + Enter para otra línea <span>El nodo asignado recibe el historial del chat.</span></div>
       </div>
     </main>
   </div>
   <dialog id="auth-dialog" aria-labelledby="auth-title">
-    <form id="auth-form">
-      <h2 id="auth-title">Unlock SquadAI</h2>
-      <p>Enter the chat access token configured on your gateway.</p>
-      <label for="token">Access token</label>
-      <input id="token" type="password" autocomplete="off" required>
-      <p id="auth-error" class="notice" role="alert" hidden></p>
-      <button type="submit" class="new-chat">Unlock</button>
+    <span class="brand-mark" aria-hidden="true">S</span>
+    <h2 id="auth-title">Entra en SquadAI</h2>
+    <form id="email-form">
+      <p id="auth-hint">Utiliza el correo de tu invitación.</p>
+      <label for="email">Correo electrónico</label>
+      <input id="email" type="email" maxlength="254" autocomplete="email" placeholder="tu@correo.com" required>
+      <div id="code-box" hidden>
+        <label for="otp">Código de acceso</label>
+        <input id="otp" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" placeholder="8 dígitos">
+      </div>
+      <button class="new-chat primary" id="email-submit" type="submit">Recibir código</button>
+      <button class="link" id="resend" type="button" hidden>Cambiar correo o pedir otro código</button>
     </form>
+    <form id="auth-form" hidden>
+      <p>Usa tu token personal para continuar.</p>
+      <label for="token">Token de acceso</label>
+      <input id="token" type="password" autocomplete="off" required>
+      <button type="submit" class="new-chat primary">Entrar</button>
+    </form>
+    <p id="auth-error" class="notice" role="alert" hidden></p>
+    <button class="link" type="button" id="alternate">Ya tengo un token</button>
+  </dialog>
+  <dialog id="pair-dialog" aria-labelledby="pair-title">
+    <h2 id="pair-title">Vincular un PC</h2>
+    <p>Abre <strong>squadai.cmd</strong> en Windows o ejecuta <strong>./squadai</strong> en Mac o Linux desde el proyecto. Pega este código en la terminal de ese equipo.</p>
+    <output id="pair-code"></output>
+    <p>Válido durante 5 minutos y para un solo uso. Vincula únicamente equipos de confianza. Su propietario puede leer las conversaciones asignadas.</p>
+    <button id="copy-pair" class="new-chat primary" type="button">Copiar código</button>
+    <form method="dialog"><button class="link">Cerrar</button></form>
+  </dialog>
+  <dialog id="admin-dialog" aria-labelledby="admin-title">
+    <h2 id="admin-title">Acceso al chat</h2>
+    <form id="sender-form">
+      <p id="sender-label"></p>
+      <label for="app-password">Contraseña de aplicación de Google</label>
+      <input id="app-password" type="password" autocomplete="off" required maxlength="32" placeholder="16 caracteres">
+      <button id="save-sender" class="new-chat primary" type="submit">Verificar y guardar</button>
+    </form>
+    <form id="manual-form" hidden>
+      <p>Mientras configuras Gmail, puedes generar un código de 10 minutos para un correo invitado.</p>
+      <label for="guest">Correo del invitado</label>
+      <input id="guest" type="email" required autocomplete="off">
+      <button class="new-chat" type="submit">Generar código temporal</button>
+      <output id="manual-code" hidden></output>
+    </form>
+    <p id="admin-notice" role="status"></p>
+    <form method="dialog"><button class="link">Cerrar</button></form>
   </dialog>
 </body>
 </html>

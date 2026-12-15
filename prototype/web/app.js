@@ -23,8 +23,14 @@ function lockSession() {
   state.messages = [];
   state.active = null;
   $('prompt').value = '';
-  $('nodes').replaceChildren(el('span', 'muted', 'Locked'));
+  $('nodes').replaceChildren(el('span', 'muted', 'Bloqueado'));
   $('lock').hidden = true;
+  $('my-pcs').hidden = $('settings').hidden = true;
+  $('devices').replaceChildren();
+  $('pair-dialog').close(); $('admin-dialog').close();
+  $('sender-label').textContent = '';
+  $('email-form').reset();
+  if (!$('auth-dialog').open) authOptions();
   try { sessionStorage.removeItem('squadai.token'); } catch { /* Storage may be disabled. */ }
   renderChats(); renderMessages(); updateControls();
   if (!$('auth-dialog').open) $('auth-dialog').showModal();
@@ -38,11 +44,11 @@ async function api(path, options = {}) {
   try {
     response = await fetch(`/api${path}`, { method: options.method || 'GET', headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body), cache: 'no-store' });
-  } catch { throw new Error('Gateway is unreachable. Check your network connection.'); }
+  } catch { throw new Error('No se puede conectar al servidor. Comprueba tu conexión.'); }
   if (epoch !== state.epoch) throw new Error('Session changed.');
   if (response.status === 401) {
     lockSession();
-    const error = new Error('A valid chat access token is required.');
+    const error = new Error('Necesitas un token de acceso válido.');
     error.status = 401;
     throw error;
   }
@@ -78,9 +84,9 @@ async function copyCode(code, button) {
       try { if (!document.execCommand('copy')) throw new Error('Copy unavailable'); }
       finally { area.remove(); }
     }
-    button.textContent = 'Copied';
-  } catch { button.textContent = 'Select to copy'; }
-  setTimeout(() => { button.textContent = 'Copy'; }, 1800);
+    button.textContent = 'Copiado';
+  } catch { button.textContent = 'Selecciona para copiar'; }
+  setTimeout(() => { button.textContent = 'Copiar'; }, 1800);
 }
 function markdown(parent, text) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -95,7 +101,7 @@ function markdown(parent, text) {
       const buffer = []; i++;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) buffer.push(lines[i++]);
       if (i < lines.length) i++;
-      const code = buffer.join('\n'); const copy = el('button', 'quiet', 'Copy'); copy.type = 'button';
+      const code = buffer.join('\n'); const copy = el('button', 'quiet', 'Copiar'); copy.type = 'button';
       copy.addEventListener('click', () => copyCode(code, copy));
       head.append(el('span', '', fence[1].trim() || 'Code'), copy);
       const pre = el('pre'); pre.append(el('code', '', code)); block.append(head, pre); parent.append(block); continue;
@@ -120,13 +126,13 @@ function markdown(parent, text) {
 function renderMessages() {
   const feed = $('feed'); feed.replaceChildren();
   if (!state.messages.length) {
-    const empty = el('div', 'empty'); empty.append(el('span', 'brand-mark', 'S'), el('h2', '', 'Your local AI squad'),
-      el('p', '', 'Start a conversation. SquadAI will route your request to an available GPU on your network.'));
+    const empty = el('div', 'empty'); empty.append(el('span', 'brand-mark', 'S'), el('h2', '', '¿En qué te puedo ayudar?'),
+      el('p', '', 'Escribe tu primer mensaje. Un equipo disponible de la red procesará la conversación.'));
     feed.append(empty);
   }
   for (const message of state.messages) {
     const article = el('article', `message ${message.role === 'user' ? 'user' : 'assistant'}`);
-    const meta = el('div', 'meta'); meta.append(el('strong', '', message.role === 'user' ? 'You' : 'SquadAI'));
+    const meta = el('div', 'meta'); meta.append(el('strong', '', message.role === 'user' ? 'Tú' : 'SquadAI'));
     if (message.node_name) meta.append(el('span', 'gpu-tag', message.node_name));
     if (message.model_name) meta.append(el('span', 'gpu-tag', message.model_name));
     const bubble = el('div', 'bubble');
@@ -134,23 +140,23 @@ function renderMessages() {
     else markdown(bubble, message.content);
     article.append(meta, bubble); feed.append(article);
   }
-  if (state.busy) feed.append(el('p', 'muted', 'Processing… The model may need to load. No streaming in this version.'));
+  if (state.busy) feed.append(el('p', 'muted', 'Generando respuesta… La primera vez puede tardar un poco.'));
   feed.scrollTop = feed.scrollHeight;
   updateControls();
 }
 function renderChats() {
   $('chats').replaceChildren();
-  if (!state.chats.length) $('chats').append(el('p', 'muted', 'No saved chats yet.'));
+  if (!state.chats.length) $('chats').append(el('p', 'muted', 'Aún no tienes chats.'));
   for (const chat of state.chats) {
     const row = el('div', `chat-row${state.active === chat.id ? ' active' : ''}`);
     const select = el('button', 'chat-select', chat.title); select.type = 'button'; select.title = chat.title;
     if (state.active === chat.id) select.setAttribute('aria-current', 'page');
     select.disabled = state.busy; select.addEventListener('click', () => selectChat(chat.id));
-    const remove = el('button', 'delete', '×'); remove.type = 'button'; remove.setAttribute('aria-label', `Delete ${chat.title}`);
+    const remove = el('button', 'delete', '×'); remove.type = 'button'; remove.setAttribute('aria-label', `Eliminar ${chat.title}`);
     remove.disabled = state.busy; remove.addEventListener('click', () => deleteChat(chat.id));
     row.append(select, remove); $('chats').append(row);
   }
-  $('chat-title').textContent = state.chats.find(chat => chat.id === state.active)?.title || 'New chat';
+  $('chat-title').textContent = state.chats.find(chat => chat.id === state.active)?.title || 'Nuevo chat';
 }
 function updateControls() {
   const pending = state.messages.at(-1)?.role === 'user';
@@ -191,7 +197,7 @@ async function newChat() {
   finally { state.busy = false; renderChats(); renderMessages(); $('prompt').focus(); }
 }
 async function deleteChat(id) {
-  if (state.busy || !window.confirm('Delete this chat and all of its messages?')) return;
+  if (state.busy || !window.confirm('¿Eliminar el chat y todos sus mensajes?')) return;
   state.busy = true; showNotice(); renderChats(); updateControls();
   try {
     await api(`/chats/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -233,27 +239,74 @@ async function sendMessage(retry = false) {
     if (!$('prompt').disabled) $('prompt').focus();
   }
 }
+function renderDevices(nodes) {
+  const panel = $('devices');
+  const owned = nodes.filter(n => n.can_control);
+  $('my-pcs').hidden = !owned.length && $('pair').hidden;
+  $('share-help').hidden = !owned.length;
+  for (const button of [...panel.children]) {
+    if (!owned.some(n => n.node_id === button.dataset.id)) button.remove();
+  }
+  for (const node of owned) {
+    let button = [...panel.children].find(b => b.dataset.id === node.node_id);
+    if (!button) {
+      button = el('button', 'device');
+      button.type = 'button';
+      button.dataset.id = node.node_id;
+      button.setAttribute('role', 'switch');
+      button.setAttribute('aria-describedby', 'share-help');
+      const info = el('span');
+      info.append(el('strong'), el('small'));
+      button.append(info, el('i'));
+      panel.append(button);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        const enabled = button.getAttribute('aria-checked') !== 'true';
+        try {
+          await api(`/nodes/${encodeURIComponent(button.dataset.id)}/sharing`, { method: 'PUT', body: { enabled } });
+          button.setAttribute('aria-checked', String(enabled));
+          await pollNodes();
+        } catch (error) { showNotice(error.message); }
+        finally { button.disabled = false; }
+      });
+    }
+    button.setAttribute('aria-checked', String(node.sharing));
+    button.setAttribute('aria-label', `Compartir cómputo de ${node.name} · ${node.gpu_model}`);
+    button.querySelector('strong').textContent = node.name;
+    const label = !node.sharing ? 'En pausa' : node.status === 'offline' ? 'Sin conexión' :
+      node.status === 'in_game' ? 'Pausa local' : node.busy ? 'En uso' : 'Disponible';
+    button.querySelector('small').textContent = `${node.gpu_model} · ${label}`;
+    button.title = button.querySelector('small').textContent;
+  }
+}
+
 async function pollNodes() {
   if (state.polling || !state.authenticated) return;
   state.polling = true;
   try {
     const nodes = await api('/nodes'); const panel = $('nodes'); panel.replaceChildren();
-    if (!nodes.length) panel.append(el('span', 'muted', 'No GPU nodes registered'));
+    renderDevices(nodes);
+    if (!nodes.length) panel.append(el('span', 'muted', 'No hay equipos registrados'));
     for (const node of nodes) {
-      const status = ['online', 'in_game', 'offline'].includes(node.status) ? node.status : 'offline';
-      const pill = el('div', `pill ${status}`); pill.title = `${node.name} · Last seen: ${new Date(node.last_seen).toLocaleString('en-GB')}`;
-      const label = status === 'online' ? (node.busy ? 'Online · Busy' : 'Online') : status === 'in_game' ? 'In Game' : 'Offline';
+      const status = node.status === 'offline' ? 'offline' : !node.sharing ? 'in_game' : node.status;
+      const pill = el('div', `pill ${status}`); pill.title = `${node.name} · Última conexión: ${new Date(node.last_seen).toLocaleString('en-GB')}`;
+      const label = status === 'online' ? (node.busy ? 'En uso' : 'Online') : status === 'in_game' ? 'En pausa' : 'Offline';
       const hardware = node.endpoint_url?.startsWith('pull://') ? `${node.name} · ${node.gpu_model}` : node.gpu_model;
       pill.append(el('span', 'dot'), el('strong', '', hardware), el('span', 'pill-status', label)); panel.append(pill);
     }
   } catch (error) {
-    if (state.authenticated) $('nodes').replaceChildren(el('span', 'muted', 'Cluster status unavailable'));
+    if (state.authenticated) $('nodes').replaceChildren(el('span', 'muted', 'Red no disponible'));
   } finally { state.polling = false; }
 }
 async function initialize() {
   try {
     await refreshChats(); state.authenticated = true; $('lock').hidden = !state.token;
     const runtime = await api('/runtime');
+    if (!state.token) $('share-help').textContent = 'Solo para esta prueba local. Controla tu GPU compartida desde la web de SquadAI.';
+    $('pair').hidden = !runtime.can_pair;
+    $('settings').hidden = !runtime.sender;
+    $('manual-form').hidden = runtime.delivery;
+    $('sender-label').textContent = runtime.sender ? `Remitente ${runtime.sender}. ${runtime.delivery ? 'Conectado. Puedes actualizar la clave.' : 'Usa una contraseña de aplicación, nunca la de tu cuenta.'}` : '';
     $('runtime').textContent = runtime.configured_model || 'Model selected by the gateway';
     $('runtime').title = `Context: ${runtime.context_tokens || 'server default'} tokens · Output: ${runtime.max_output_tokens} tokens · Tools: none`;
     if ($('auth-dialog').open) $('auth-dialog').close();
@@ -264,18 +317,108 @@ async function initialize() {
     updateControls();
   }
 }
-$('auth-dialog').addEventListener('cancel', event => event.preventDefault());
-$('auth-form').addEventListener('submit', async event => {
-  event.preventDefault(); const candidate = $('token').value.trim(); $('token').value = '';
-  if (!candidate) return;
-  state.token = candidate; $('auth-error').hidden = true;
+function errorText(id, message = '') {
+  $(id).textContent = message;
+  $(id).hidden = !message;
+}
+function authStep(token, code = false) {
+  errorText('auth-error');
+  $('email-form').hidden = token;
+  $('auth-form').hidden = !token;
+  $('alternate').textContent = token ? 'Entrar con mi correo' : 'Ya tengo un token';
+  $('code-box').hidden = !code;
+  $('otp').required = code;
+  $('email').readOnly = code && state.delivery;
+  $('resend').hidden = !code || !state.delivery;
+  $('email-submit').textContent = code ? 'Entrar' : 'Recibir código';
+  $('auth-hint').textContent = !state.delivery ? 'Introduce tu correo y el código temporal que te dio el administrador.' :
+    code ? 'Si estás invitado, recibirás un código válido durante 10 minutos. Revisa también el correo no deseado.' :
+    'Te enviaremos un código de un solo uso al correo de tu invitación.';
+  $(token ? 'token' : code && $('email').value ? 'otp' : 'email').focus();
+}
+async function authOptions() {
   try {
-    await api('/chats');
-    try { sessionStorage.setItem('squadai.token', candidate); } catch { /* Storage may be disabled. */ }
-    await initialize();
-  } catch (error) { $('auth-error').textContent = error.message; $('auth-error').hidden = false; }
-});
-$('lock').addEventListener('click', lockSession);
+    const options = await api('/auth/options');
+    state.delivery = options.delivery;
+    $('alternate').hidden = !options.email;
+    authStep(!options.email, !options.delivery);
+  } catch { authStep(true); }
+}
+async function login(token) {
+  state.token = token;
+  await api('/chats');
+  try { sessionStorage.setItem('squadai.token', token); } catch { /* Optional storage. */ }
+  await initialize();
+}
+$('auth-dialog').addEventListener('cancel', event => event.preventDefault());
+$('alternate').onclick = () => authStep($('auth-form').hidden, !state.delivery);
+$('resend').onclick = () => { $('otp').value = ''; authStep(false); };
+$('email-form').onsubmit = async event => {
+  event.preventDefault();
+  const email = $('email').value.trim();
+  $('email-submit').disabled = true;
+  errorText('auth-error');
+  try {
+    if ($('code-box').hidden) {
+      await api('/auth/request', { method: 'POST', body: { email } });
+      authStep(false, true);
+    } else {
+      const code = $('otp').value.trim();
+      $('otp').value = '';
+      const result = await api('/auth/verify', { method: 'POST', body: { email, code } });
+      await login(result.token);
+    }
+  } catch (error) { errorText('auth-error', error.message); }
+  finally { $('email-submit').disabled = false; }
+};
+$('auth-form').onsubmit = async event => {
+  event.preventDefault();
+  const candidate = $('token').value.trim();
+  $('token').value = '';
+  try { if (candidate) await login(candidate); }
+  catch (error) { errorText('auth-error', error.message); }
+};
+$('lock').onclick = () => {
+  api('/auth/logout', { method: 'POST' }).catch(() => {});
+  lockSession();
+};
+$('pair').onclick = async () => {
+  $('pair').disabled = true;
+  try {
+    const result = await api('/pair/code', { method: 'POST' });
+    $('pair-code').textContent = result.code.match(/.{4}/g).join('-');
+    $('pair-dialog').showModal();
+  } catch (error) { showNotice(error.message); }
+  finally { $('pair').disabled = false; }
+};
+$('copy-pair').onclick = () => copyCode($('pair-code').textContent, $('copy-pair'));
+$('pair-dialog').onclose = () => { $('pair-code').textContent = ''; };
+$('settings').onclick = () => $('admin-dialog').showModal();
+$('admin-dialog').onclose = () => {
+  $('app-password').value = ''; $('guest').value = '';
+  errorText('manual-code'); errorText('admin-notice');
+};
+$('sender-form').onsubmit = async event => {
+  event.preventDefault();
+  const password = $('app-password').value;
+  $('app-password').value = '';
+  $('save-sender').disabled = true;
+  errorText('admin-notice', 'Verificando la conexión con Gmail…');
+  try {
+    await api('/admin/sender', { method: 'PUT', body: { password } });
+    $('manual-form').hidden = true;
+    errorText('admin-notice', 'Remitente verificado. El acceso por correo ya está activo.');
+  } catch (error) { errorText('admin-notice', error.message); }
+  finally { $('save-sender').disabled = false; }
+};
+$('manual-form').onsubmit = async event => {
+  event.preventDefault();
+  errorText('manual-code'); errorText('admin-notice');
+  try {
+    const { code } = await api('/admin/code', { method: 'POST', body: { email: $('guest').value.trim() } });
+    errorText('manual-code', code);
+  } catch (error) { errorText('admin-notice', error.message); }
+};
 $('new-chat').addEventListener('click', newChat);
 $('menu').addEventListener('click', () => { const open = $('sidebar').classList.toggle('open'); $('menu').setAttribute('aria-expanded', String(open)); });
 $('composer').addEventListener('submit', event => { event.preventDefault(); sendMessage(); });

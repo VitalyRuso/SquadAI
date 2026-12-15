@@ -1,5 +1,7 @@
 # SquadAI v0.1.0
 
+For the [shared chat](NODE_SETUP.md#open-the-shared-chat), double-click `squadai.cmd` on Windows or run `./squadai` on Linux/macOS.
+
 To contribute a PC to the shared coordinator, use the [guided node setup](NODE_SETUP.md)
 instead of the local single-user launcher below. It supports Linux, Windows and
 macOS, with server-approved invitations and per-device credentials. The wizard
@@ -258,7 +260,7 @@ The automated tests use a mock OpenAI-compatible server and mocked GPU detection
 
 ### Build verification
 
-The local-AI branch passes 55 Python prototype tests and 6 root scheduler simulation
+The local-AI branch passes 61 Python prototype tests and 6 root scheduler simulation
 tests. Real Ollama inference and follow-up context were checked on an RTX 5070;
 the Ubuntu gateway and HTTPS chat were exercised from a browser. Windows GPUs,
 additional nodes, queue recovery and full production load remain unvalidated.

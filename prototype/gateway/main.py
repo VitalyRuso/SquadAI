@@ -20,11 +20,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 try:
+    from .access import Access
     from .database import ChatNotFound, Database, PendingMessageError
 except ImportError:
+    from access import Access
     from database import ChatNotFound, Database, PendingMessageError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,6 +86,15 @@ class NodeResult(BaseModel):
     job_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
     content: Annotated[str | None, Field(max_length=32000)]
     truncated: bool = False
+
+
+class Sharing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+class PairClaim(BaseModel):
+    code: Annotated[str, Field(pattern=r"^[a-f0-9]{16}$")]
 
 
 class MessageInput(BaseModel):
@@ -195,8 +206,14 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("ALLOWED_HTTP_HOSTS", "*").split(","))
     app.add_middleware(BodyLimitMiddleware)
 
+    access = Access(path, users)
+    access.routes(app)
+
     async def require_chat_access(authorization: Annotated[str | None, Header()] = None):
         if users:
+            owner = access.owner(authorization)
+            if owner:
+                return owner
             for name, token in users.items():
                 if authenticate(token, authorization):
                     return name
@@ -230,7 +247,7 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
         errors = [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": "Invalid request.", "errors": errors})
 
-    async def require_node(node_id, authorization):
+    async def read_registry():
         if registry_path is None:
             raise HTTPException(403, "Individual node credentials are required.")
         try:
@@ -240,9 +257,12 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
                     or not isinstance(value.get("token"), str) or len(value["token"]) < 32
                     or not isinstance(value.get("endpoint_url"), str) for value in registry.values())):
                 raise ValueError("Invalid node credential registry")
-            credential = registry.get(node_id)
+            return registry
         except (OSError, ValueError):
             raise HTTPException(503, "Node admission registry is unavailable.") from None
+
+    async def require_node(node_id, authorization):
+        credential = (await read_registry()).get(node_id)
         if credential is None or not authenticate(credential["token"], authorization):
             raise HTTPException(401, "Invalid node credential.", headers={"WWW-Authenticate": "Bearer"})
         return credential["endpoint_url"]
@@ -333,18 +353,65 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
         finally:
             del jobs[key]
 
-    @app.get("/api/nodes", dependencies=[Depends(require_chat_access)])
-    async def list_nodes(request: Request):
+    pair_users = set(os.environ.get("PAIR_USERS", "").split(","))
+    pairing = {}
+
+    def may_pair(owner):
+        return bool(registry_path and users and owner in pair_users and os.name == "posix")
+
+    @app.post("/api/pair/code")
+    async def pair_code(owner: str = Depends(require_chat_access)):
+        if not may_pair(owner):
+            raise HTTPException(403, "PC enrollment is disabled for this account.")
+        code = secrets.token_hex(8)
+        pairing[owner] = (code, time.monotonic() + 300)
+        return {"code": code}
+
+    @app.post("/api/pair/claim")
+    async def pair_claim(payload: PairClaim):
+        for owner, (code, expiry) in pairing.items():
+            if hmac.compare_digest(code, payload.code) and expiry > time.monotonic() and may_pair(owner):
+                from approve_node import issue_remote
+                del pairing[owner]
+                try:
+                    return await asyncio.to_thread(issue_remote, "pc-" + secrets.token_hex(8), registry_path, owner=owner)
+                except (ValueError, KeyError, TypeError, AttributeError, OSError):
+                    raise HTTPException(503, "Enrollment unavailable. Check device limit and registry.") from None
+        raise HTTPException(403, "Invalid or expired pairing code.")
+
+    async def owned_ids(owner):
+        if registry_path and users:
+            registry = await read_registry()
+            return {key for key, entry in registry.items() if entry.get("owner") == owner}
+        if not registry_path and not users and not chat_token and os.getenv("SQUADAI_LOCAL_TRIAL") == "1":
+            return {os.environ["NODE_ID"]}
+        return set()
+
+    @app.put("/api/nodes/{node_id}/sharing", status_code=204)
+    async def share(node_id: str, payload: Sharing, owner: str = Depends(require_chat_access)):
+        if node_id not in await owned_ids(owner):
+            raise HTTPException(403, "Only the owner can change sharing.")
+        async with app.state.scheduler_lock:
+            if not await asyncio.to_thread(db.set_sharing, node_id, payload.enabled):
+                raise HTTPException(404, "Node not registered yet.")
+        return Response(status_code=204)
+
+    @app.get("/api/nodes")
+    async def list_nodes(request: Request, owner: str = Depends(require_chat_access)):
+        owned = await owned_ids(owner)
         nodes = await asyncio.to_thread(db.list_nodes)
         for node in nodes:
+            node["can_control"] = node["node_id"] in owned
             node["busy"] = (node["node_id"] in request.app.state.reservations or
                             node["endpoint_url"] in request.app.state.reserved_endpoints)
         return nodes
 
-    @app.get("/api/runtime", dependencies=[Depends(require_chat_access)])
-    async def runtime():
+    @app.get("/api/runtime")
+    async def runtime(owner: str = Depends(require_chat_access), authorization: Annotated[str | None, Header()] = None):
         return {"configured_model": model_override or None, "context_tokens": context_tokens or None,
-                "max_output_tokens": max_tokens, "tools": [], "streaming": False}
+                "max_output_tokens": max_tokens, "tools": [], "streaming": False, "can_pair": may_pair(owner),
+                "sender": access.sender_email if access.is_admin(authorization) else None,
+                "delivery": access.ready()}
 
     @app.get("/api/chats", dependencies=[Depends(require_chat_access)])
     async def list_chats(owner: str = Depends(require_chat_access)):
@@ -374,12 +441,12 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
     async def reserve_node(state):
         async with state.scheduler_lock:
             nodes = await asyncio.to_thread(db.list_nodes)
-            online = [n for n in nodes if n["status"] == "online"]
+            online = [n for n in nodes if n["status"] == "online" and n["sharing"]]
             available = [n for n in online if n["node_id"] not in state.reservations
                          and n["endpoint_url"] not in state.reserved_endpoints]
             if not available:
                 message = ("All online GPUs are currently processing requests. Retry shortly." if online else
-                           "All GPUs are currently In Game or Offline. Retry when a node is Online.")
+                           "All GPUs are paused, In Game or Offline. Retry when a node is Online.")
                 raise HTTPException(503, message, headers={"Retry-After": "10"})
             node = min(available, key=lambda n: (state.last_assigned.get(n["node_id"], 0), n["node_id"]))
             state.reservations.add(node["node_id"])

@@ -39,6 +39,31 @@ This pilot has no password registration, token-management UI or recovery workflo
 The operator can read the database. Trusted inference-host administrators can
 inspect requests routed to their machines.
 
+## Private sign-in and device ownership
+
+Set `CHAT_ADMIN` to an existing personal token owner, `CHAT_SENDER` to a
+dedicated Gmail address, and `CHAT_EMAILS` to a private JSON mapping of lowercase
+addresses to stable owner IDs. Use a unique new ID per new member. Reuse an old
+ID only to give that address access to the existing history. Enter a Google
+app password through **Configurar acceso** over HTTPS while signed in with the
+original admin token. Gmail login is checked before the password is saved to
+`gmail.json` beside SQLite (0600). Keep the data directory private. Revoke the
+app password in Google if compromised. Until delivery is configured the admin
+token can generate a manual code for an approved member. Email sessions never
+get this administrative permission.
+
+Codes expire after ten minutes or five guesses. Each address is limited to five
+emails per hour with at least one minute between sends. A verified code gives a
+12-hour session. Codes, throttles, device codes and sessions use process memory
+and reset on gateway restart. The browser uses session storage. Keep one process.
+
+Only grant `PAIR_USERS` to trusted owner IDs (comma-separated). The gateway
+service user needs write access to the per-node registry and its lock file.
+Newly paired credentials record the owner. For legacy nodes add an `owner`
+property with the correct ID in the private registry, preserving each existing
+token and endpoint. Ownership allows scheduling controls from any device on
+that account. Revoke already paired nodes independently of disabling sign-in.
+
 ## Private connection to a GPU PC
 
 For manual setup on an existing private network, use an SSH connection initiated by the PC. This keeps Ollama bound to loopback:
