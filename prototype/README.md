@@ -1,6 +1,6 @@
 # SquadAI v0.1.0
 
-For the [shared chat](NODE_SETUP.md#open-the-shared-chat), double-click `squadai.cmd` on Windows or run `./squadai` on Linux/macOS.
+For the [shared chat](NODE_SETUP.md#open-the-shared-chat), use `.\run` in PowerShell or double-click `run.cmd` on Windows or run `./squadai` on Linux/macOS.
 
 To contribute a PC to the shared coordinator, use the [guided node setup](NODE_SETUP.md)
 instead of the local single-user launcher below. It supports Linux, Windows and

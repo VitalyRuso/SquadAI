@@ -6,7 +6,7 @@
 > to run the real chat with Ollama. The root `web/` and `demo/` interfaces still use
 > simulated responses. Multi-user production deployment remains pending.
 
-> **Shared chat:** double-click `squadai.cmd` on Windows or run `./squadai` on Linux/macOS.
+> **Shared chat:** run `.\run` in PowerShell (or double-click `run.cmd`) on Windows or run `./squadai` on Linux/macOS.
 > [Sign in and optionally link this PC](prototype/NODE_SETUP.md#open-the-shared-chat).
 >
 > **Contribute from another home:** use a [private HTTPS invitation](prototype/NODE_SETUP.md#from-another-home-over-https).

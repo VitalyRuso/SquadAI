@@ -11,13 +11,21 @@ only want to chat. For the Windows launcher, get the right branch in one step.
 ```powershell
 git clone --branch feature/local-ai-chat https://github.com/VitalyRuso/SquadAI.git
 cd SquadAI
-.\squadai.cmd
+.\run
 ```
 
-You can also double-click `squadai.cmd`. On Linux and macOS run `./squadai`
-from the same checkout. Python 3.11+ is required for the launcher. Opening the
-web does not enroll a node or install Ollama. On later visits only the launcher
-is needed. Use `git pull --ff-only` on this branch to update the code.
+On Windows, run `.\run` in PowerShell, type `run` in Command Prompt or double-click
+`run.cmd`. The original `squadai.cmd` works too. The launcher checks for a usable
+Python 3.11+ and the Ollama CLI. If something is missing, press Enter to open
+only the web chat, or **S** to install the missing components with WinGet for
+your user account. It selects Python 3.13 when no compatible Python is found.
+It rechecks both tools before continuing. Approve any prompts from Windows.
+If WinGet is unavailable, update App Installer or use the official download links
+shown in the terminal. Then run the launcher again.
+
+On Linux and macOS use `./squadai` with Python 3.11+ and install Ollama separately
+to share compute. Model downloads and node enrollment still require consent.
+Use `git pull --ff-only` on this branch to update the code.
 
 1. Enter your approved email and the eight-digit one-time sign-in code. Until
    the sender is configured, the administrator can issue a code from
