@@ -92,7 +92,7 @@ Interrupted jobs are held in memory only. Use Retry after a failure.
 
 ### Administrator for remote nodes
 
-Use one gateway process, authenticated chats, the fixed pilot model, an 8192
+Use one gateway process, authenticated chats, the default pilot model, an 8192
 context, 1024 output tokens and the [private registry](#ubuntu-administrator-enable-scoped-admission-once).
 The public route must forward `POST /api/nodes/poll` and `POST /api/nodes/result`
 with Authorization intact and caching off. Keep the SSH heartbeat route private.

@@ -83,6 +83,13 @@ class AccessTests(unittest.TestCase):
             with patch("gateway.access.time", **{"monotonic.return_value": 601}):
                 self.assertEqual(self.client.post("/api/auth/verify", json={**EMAIL, "code": "00001234"}).status_code, 400)
 
+    def test_only_node_owner_sees_free_disk(self):
+        self.client.post("/api/nodes/heartbeat", json={**NODE, "metrics":{"disk_free_gib":22}}, headers=WORKER).raise_for_status()
+        self.assertEqual(self.client.get("/api/nodes", headers=ADMIN).json()[0]["disk_free_gib"], 22)
+        other = self.client.get("/api/nodes", headers=BOB).json()[0]
+        self.assertNotIn("disk_free_gib", other)
+        self.assertNotIn("disk_free_gib", other["metrics"])
+
     def test_owner_pause_survives_heartbeats_and_restart(self):
         self.client.post("/api/nodes/heartbeat", json=NODE, headers=WORKER).raise_for_status()
         path = "/api/nodes/home/sharing"

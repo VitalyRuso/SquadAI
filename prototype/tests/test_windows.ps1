@@ -16,6 +16,9 @@ if ($env:OS -eq 'Windows_NT') {
         Set-Content prototype/launch.py 'from pathlib import Path; Path("launched").touch()' -Encoding ASCII
         .\run
         if ($LASTEXITCODE -ne 0 -or !(Test-Path launched)) { throw 'Short launcher failed' }
+        Set-Content prototype/launch.py 'import sys; assert sys.argv[1:] == ["modelos"]' -Encoding ASCII
+        .\run modelos
+        if ($LASTEXITCODE -ne 0) { throw 'Models launcher failed' }
     } finally {
         $env:Path = $oldPath
         Pop-Location

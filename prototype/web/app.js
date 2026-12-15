@@ -2,7 +2,7 @@
 
 // Model output is untrusted. Render Markdown with DOM nodes, never innerHTML.
 const $ = id => document.getElementById(id);
-const state = { nodes: [], target: '', chats: [], active: null, messages: [], busy: false, token: '', epoch: 0, authenticated: false, polling: false };
+const state = { nodes: [], target: '', model: '', defaultModel: '', chats: [], active: null, messages: [], busy: false, token: '', epoch: 0, authenticated: false, polling: false };
 try { state.token = sessionStorage.getItem('squadai.token') || ''; } catch { /* Storage may be disabled. */ }
 
 function el(tag, className = '', text = '') {
@@ -19,7 +19,10 @@ function lockSession() {
   state.epoch++;
   state.authenticated = false;
   state.token = '';
-  state.nodes = []; state.target = '';
+  state.nodes = []; state.target = ''; state.model = ''; state.defaultModel = '';
+  $('catalog-dialog').close(); $('catalog-model').replaceChildren(); $('network-tree').replaceChildren();
+  $('catalog-detail').replaceChildren(); $('suggestion').textContent = ''; $('projection').replaceChildren();
+  simulations.length = 0; catalogItems = []; capacityKey = '';
   state.chats = [];
   state.messages = [];
   state.active = null;
@@ -168,9 +171,39 @@ function renderChats() {
 function canAnswer(node) {
   return node && node.status === 'online' && node.sharing && !node.busy;
 }
-function targetUnavailable() {
-  return state.target && !canAnswer(state.nodes.find(n => n.node_id === state.target));
+function modelLabel(model) {
+  return model === 'squadai-qwen3.5:9b-8k' ? 'Qwen3.5 9B · 8K' : model || 'Predeterminado';
 }
+function targetProblem() {
+  const candidates = state.nodes.filter(n => !state.target || n.node_id === state.target);
+  if (state.target && !canAnswer(candidates[0])) return 'Este equipo no está disponible. Espera o elige otro.';
+  if (!state.model || candidates.some(n => canAnswer(n) && n.models.includes(state.model))) return '';
+  if (candidates.some(n => n.models.includes(state.model))) return 'Los equipos con este modelo están ocupados o en pausa.';
+  return 'Modelo no disponible. Cambia de modelo o de PC.';
+}
+function renderModels() {
+  const picker = $('model');
+  const models = new Set([state.defaultModel, ...state.nodes.flatMap(n => n.models), state.model].filter(Boolean));
+  if (!models.size) models.add('');
+  for (const option of [...picker.options]) {
+    if (!models.has(option.value)) option.remove();
+  }
+  for (const model of models) {
+    let option = [...picker.options].find(o => o.value === model);
+    if (!option) { option = new Option('', model); picker.add(option); }
+    const supported = state.nodes.some(n => (!state.target || n.node_id === state.target) && n.models.includes(model));
+    const label = modelLabel(model) + (model && !supported ? ' · No disponible' : '');
+    if (option.text !== label) option.text = label;
+    option.disabled = Boolean(model && !supported);
+  }
+  if (!state.model && models.size) state.model = picker.options[0].value;
+  if (picker.value !== state.model) picker.value = state.model;
+  $('runtime').textContent = state.model || 'Predeterminado';
+}
+$('model').onchange = () => {
+  state.model = $('model').value;
+  showNotice(); updateControls();
+};
 
 function renderTargets() {
   const picker = $('target');
@@ -198,10 +231,13 @@ $('target').onchange = () => {
 
 function updateControls() {
   renderTargets();
-  const blocked = Boolean(!state.busy && targetUnavailable());
-  $('target').disabled = state.busy || !state.authenticated;
+  renderModels();
+  const problem = state.busy ? '' : targetProblem();
+  const blocked = Boolean(problem);
+  $('model').disabled = $('target').disabled = state.busy || !state.authenticated;
+  $('catalog').disabled = !state.authenticated;
   $('target-hint').classList.toggle('blocked', blocked);
-  const hint = blocked ? 'Este equipo no está disponible. Espera o elige otro.' : 'El equipo elegido recibe el historial del chat.';
+  const hint = problem || 'El equipo elegido recibe el historial del chat.';
   if ($('target-hint').textContent !== hint) $('target-hint').textContent = hint;
   const pending = state.messages.at(-1)?.role === 'user';
   $('prompt').disabled = state.busy || pending || !state.authenticated;
@@ -220,6 +256,7 @@ async function refreshMessages() {
   if (state.active === chat) { state.messages = messages; renderMessages(); }
 }
 async function openChat(chat) {
+  state.model = chat.model_name || state.defaultModel;
   state.target = chat.preferred_node_id || '';
   state.active = chat.id; state.messages = [];
   renderChats(); renderMessages();
@@ -241,7 +278,7 @@ async function createChat() {
 async function newChat() {
   if (state.busy) return;
   state.busy = true; showNotice(); renderChats(); updateControls();
-  try { await createChat(); state.target = ''; $('prompt').value = ''; }
+  try { await createChat(); state.target = ''; state.model = state.defaultModel; $('prompt').value = ''; }
   catch (error) { showNotice(error.message); }
   finally { state.busy = false; renderChats(); renderMessages(); $('prompt').focus(); }
 }
@@ -251,14 +288,14 @@ async function deleteChat(id) {
   try {
     await api(`/chats/${encodeURIComponent(id)}`, { method: 'DELETE' });
     state.chats = state.chats.filter(chat => chat.id !== id);
-    if (state.active === id) { state.active = null; state.messages = []; state.target = ''; }
+    if (state.active === id) { state.active = null; state.messages = []; state.target = ''; state.model = state.defaultModel; }
     await refreshChats();
     if (!state.active && state.chats.length) await openChat(state.chats[0]);
   } catch (error) { showNotice(error.message); }
   finally { state.busy = false; renderChats(); renderMessages(); }
 }
 async function sendMessage(retry = false) {
-  if (state.busy || !state.authenticated || targetUnavailable()) return;
+  if (state.busy || !state.authenticated || targetProblem()) return;
   const content = $('prompt').value.trim();
   if (!retry && (!content || state.messages.at(-1)?.role === 'user')) return;
   state.busy = true; showNotice(); renderChats(); updateControls();
@@ -274,6 +311,7 @@ async function sendMessage(retry = false) {
     setTimeout(pollNodes, 350);
     const body = retry ? { retry: true } : { content };
     body.node_id = state.target || null;
+    if (state.model) body.model = state.model;
     const result = await api(`/chats/${encodeURIComponent(state.active)}/message`, { method: 'POST', body });
     state.messages = [...state.messages.slice(0, -1), result.user_message, result.assistant_message];
   } catch (error) { errorMessage = error.message; }
@@ -326,6 +364,122 @@ function meter(label, used, total = 100) {
   return box;
 }
 
+const simulations = [];
+let catalogItems = [];
+let capacityKey = '';
+function selectedItem() {
+  return catalogItems.find(item => item.model === $('catalog-model').value);
+}
+
+function renderCapacity() {
+  const item = selectedItem();
+  if (!item) return;
+  const pcs = [...state.nodes, ...simulations];
+  // Do not replace focused controls on every utilization sample.
+  const key = JSON.stringify([item, state.busy, state.target, pcs.map(pc => [pc.name, pc.gpu_model, pc.status,
+    pc.sharing, pc.busy, pc.models, pc.metrics?.vram_total, pc.metrics?.ram_total, pc.disk_free_gib])]);
+  if (capacityKey === key) return;
+  capacityKey = key;
+  const recommendation = suggestModel(catalogItems, pcs);
+  const suggest = $('suggestion');
+  suggest.replaceChildren();
+  if (recommendation) {
+    const pick = el('button', 'model-link', recommendation.source);
+    pick.type = 'button';
+    pick.onclick = () => { $('catalog-model').value = recommendation.model; renderCapacity(); };
+    suggest.append('Novedad sugerida por memoria y disco', el('br'), pick);
+  } else suggest.textContent = 'Sin novedades con memoria y disco suficientes confirmados.';
+  const detail = $('catalog-detail');
+  if (detail.dataset.model !== item.model) $('copy-model').textContent = 'Copiar identificador';
+  detail.dataset.model = item.model;
+  const source = el('a', 'model-link', 'Ficha en Ollama ↗');
+  source.href = 'https://ollama.com/library/' + item.source;
+  source.target = '_blank'; source.rel = 'noopener noreferrer';
+  const size = item.bytes / 1024 ** 3;
+  detail.replaceChildren(el('h3', '', item.source), source,
+    stat('Descarga aproximada', (item.bytes / 1e9).toLocaleString('es-ES', { maximumFractionDigits: 2 }) + ' GB'),
+    stat('VRAM estimada · 8K', (Math.ceil((size + 2) * 10) / 10).toLocaleString('es-ES') + ' GiB'));
+  const tree = $('network-tree');
+  tree.replaceChildren();
+  let ready = 0, potential = 0;
+  for (const pc of pcs) {
+    const fit = estimatePC(item, pc);
+    if (fit.ready) ready++;
+    if (fit.potential) potential++;
+    const card = el('div', 'branch' + (pc.virtual ? ' virtual' : ''));
+    const row = el('div', 'node-heading');
+    row.append(el('strong', '', pc.name), el('span', fit.ready || fit.potential ? 'match' : 'muted', fit.label));
+    if (pc.virtual) {
+      const remove = el('button', 'quiet', '×');
+      remove.type = 'button'; remove.setAttribute('aria-label', 'Quitar ' + pc.name);
+      remove.onclick = () => { simulations.splice(simulations.indexOf(pc), 1); renderCapacity(); };
+      row.append(remove);
+    }
+    const specs = [pc.gpu_model];
+    if (!pc.virtual && pc.metrics?.vram_total) specs.push((pc.metrics.vram_total / 1024).toLocaleString('es-ES', {maximumFractionDigits:1}) + ' GiB VRAM');
+    if (!pc.virtual && pc.metrics?.ram_total) specs.push((pc.metrics.ram_total / 1024).toLocaleString('es-ES', {maximumFractionDigits:1}) + ' GiB RAM');
+    if (!pc.virtual && pc.disk_free_gib != null) specs.push(pc.disk_free_gib + ' GiB libres');
+    card.append(row, el('div', 'muted', specs.join(' · ')), el('div', 'fit-detail', fit.detail));
+    tree.append(card);
+  }
+  if (!pcs.length) tree.append(el('p', '', 'Sin equipos. Añade uno simulado para explorar la capacidad.'));
+  $('projection').replaceChildren(stat('Listos ahora', ready), stat('Tras instalar · con simulación', potential));
+  const usable = state.nodes.some(n => (!state.target || n.node_id === state.target) && canAnswer(n) && n.models.includes(item.model));
+  $('use-model').disabled = state.busy;
+  $('use-model').textContent = usable ? 'Usar en este chat' : ready ? 'Usar con PC automático' : 'Ver cómo instalar';
+  $('use-model').dataset.action = usable ? 'use' : ready ? 'auto' : 'install';
+}
+$('catalog').onclick = async () => {
+  $('catalog-dialog').showModal();
+  $('catalog-dialog').scrollTop = 0;
+  $('copy-model').textContent = 'Copiar identificador';
+  $('catalog-time').textContent = 'Consultando el catálogo local de Ollama…';
+  $('catalog-model').disabled = $('use-model').disabled = true;
+  $('install-info').open = false;
+  try {
+    const result = await api('/models');
+    catalogItems = result.items; capacityKey = '';
+    const preferred = suggestModel(catalogItems, [...state.nodes, ...simulations]);
+    const options = catalogItems.map(item => new Option((item.recent ? 'Nuevo · ' : '') + item.source, item.model));
+    $('catalog-model').replaceChildren(...options);
+    $('catalog-model').value = preferred?.model || catalogItems.find(item => item.model === state.model)?.model || catalogItems[0].model;
+    $('catalog-model').disabled = false;
+    $('catalog-time').textContent = result.checked ?
+      'Novedades de Ollama · ' + new Date(result.checked * 1000).toLocaleString('es-ES', {dateStyle:'short',timeStyle:'short'}) :
+      'Catálogo básico · No se pudieron consultar novedades';
+    renderCapacity();
+  } catch (error) { $('catalog-time').textContent = error.message; }
+};
+$('catalog-model').onchange = () => {
+  renderCapacity();
+};
+$('use-model').onclick = () => {
+  const action = $('use-model').dataset.action;
+  if (action === 'install') {
+    $('install-info').open = true;
+    $('install-info').scrollIntoView({block: 'nearest'});
+    return;
+  }
+  if (action === 'auto') state.target = '';
+  state.model = selectedItem().model;
+  $('catalog-dialog').close(); showNotice(); updateControls();
+};
+$('copy-model').onclick = async () => {
+  const source = selectedItem()?.source;
+  if (!source) return;
+  try { await navigator.clipboard.writeText(source); $('copy-model').textContent = 'Copiado · ' + source; }
+  catch { $('copy-model').textContent = source; }
+};
+let simulationId = 0;
+$('simulate').onsubmit = event => {
+  event.preventDefault();
+  const gpu = $('sim-gpu').valueAsNumber, ram = $('sim-ram').valueAsNumber, disk = $('sim-disk').valueAsNumber;
+  simulations.push({virtual:true, name:'PC simulado ' + (++simulationId), status:'online', sharing:true, models:[],
+    gpu_model: gpu + ' GiB VRAM · ' + ram + ' GiB RAM · ' + disk + ' GiB libres', disk_free_gib:disk,
+    metrics:{vram_total:gpu * 1024, ram_total:ram * 1024}});
+  renderCapacity();
+};
+
 function renderMonitor(nodes) {
   const active = nodes.filter(n => n.busy);
   const responses = nodes.reduce((sum, n) => sum + n.responses, 0);
@@ -349,6 +503,8 @@ function renderMonitor(nodes) {
     const timing = n.busy ? (n.active_chat && n.active_chat === state.active ? 'Este chat · ' : 'Solicitud · ') + duration(n.elapsed) :
       offline ? 'Última señal · ' + last : 'Conectado · ' + duration(n.connected_seconds);
     card.append(el('div', 'muted timing', timing));
+    if (n.active_model) card.append(el('div', 'gpu-name', 'En uso · ' + n.active_model));
+    if (n.models.length) card.append(el('div', 'muted offered', 'Modelos · ' + n.models.join(' · ')));
     const stats = el('div', 'contribution');
     const share = responses ? ' · ' + Math.round(100 * n.responses / responses) + ' %' : '';
     stats.append(stat('Respuestas' + share, n.responses), stat('Tokens de salida', n.output_tokens ? n.output_tokens.toLocaleString('es-ES') : null),
@@ -425,13 +581,14 @@ async function pollNodes() {
   try {
     const nodes = await api('/nodes'); const panel = $('nodes'); panel.replaceChildren();
     state.nodes = nodes; updateControls();
+    if ($('catalog-dialog').open) renderCapacity();
     renderDevices(nodes);
     if ($('monitor-dialog').open) renderMonitor(nodes);
     $('monitor').hidden = false;
     const pending = $('feed').querySelector('.generating');
     const current = nodes.find(n => n.busy && n.active_chat && n.active_chat === state.active);
     if (pending) pending.textContent = current ?
-      [deviceState(current), current.name, current.gpu_model, duration(current.elapsed)].join(' · ') : 'Generando respuesta…';
+      [deviceState(current), current.name, current.gpu_model, current.active_model || state.model, duration(current.elapsed)].join(' · ') : 'Generando respuesta…';
     if (!nodes.length) panel.append(el('span', 'muted', 'No hay equipos registrados'));
     for (const node of nodes) {
       const status = node.busy ? 'busy' : node.status === 'offline' ? 'offline' : !node.sharing ? 'in_game' : node.status;
@@ -444,6 +601,8 @@ async function pollNodes() {
     if (state.authenticated) {
       $('nodes').replaceChildren(el('span', 'muted', 'Red no disponible'));
       $('monitor-time').textContent = 'Conexión perdida. Reintentando…';
+      state.nodes = []; updateControls();
+      if ($('catalog-dialog').open) renderCapacity();
       $('monitor-summary').replaceChildren(); $('monitor-cards').replaceChildren();
       const pending = $('feed').querySelector('.generating');
       if (pending) pending.textContent = 'Esperando conexión…';
@@ -459,7 +618,8 @@ async function initialize() {
     $('settings').hidden = !runtime.sender;
     $('manual-form').hidden = runtime.delivery;
     $('sender-label').textContent = runtime.sender ? `Remitente ${runtime.sender}. ${runtime.delivery ? 'Conectado. Puedes actualizar la clave.' : 'Usa una contraseña de aplicación, nunca la de tu cuenta.'}` : '';
-    $('runtime').textContent = runtime.configured_model || 'Model selected by the gateway';
+    state.defaultModel = runtime.configured_model || '';
+    state.model = state.defaultModel;
     $('runtime').title = `Context: ${runtime.context_tokens || 'server default'} tokens · Output: ${runtime.max_output_tokens} tokens · Tools: none`;
     if ($('auth-dialog').open) $('auth-dialog').close();
     if (state.chats.length) await openChat(state.chats[0]);
@@ -577,8 +737,8 @@ $('composer').addEventListener('submit', event => { event.preventDefault(); send
 $('prompt').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('composer').requestSubmit(); } });
 $('retry').addEventListener('click', () => sendMessage(true));
 updateControls(); renderMessages(); initialize();
-setInterval(() => { if (!document.hidden && ($('monitor-dialog').open || state.busy)) pollNodes(); }, 2000);
-setInterval(() => { if (!document.hidden && !$('monitor-dialog').open && !state.busy) pollNodes(); }, 5000);
+setInterval(() => { if (!document.hidden && ($('monitor-dialog').open || $('catalog-dialog').open || state.busy)) pollNodes(); }, 2000);
+setInterval(() => { if (!document.hidden && !$('monitor-dialog').open && !$('catalog-dialog').open && !state.busy) pollNodes(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollNodes(); });
 // Retry initialization after a startup network failure, but never bypass the token dialog.
 setInterval(() => { if (!state.authenticated && !$('auth-dialog').open && !state.busy) initialize(); }, 5000);

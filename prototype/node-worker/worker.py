@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -18,6 +19,9 @@ import psutil
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from gateway.catalog import disk_gib
+
 GAME_PROCESSES = {
     "cs2.exe", "valorant-win64-shipping.exe", "fortniteclient-win64-shipping.exe",
     "r5apex.exe", "overwatch.exe", "cod.exe", "gta5.exe", "gta5_enhanced.exe",
@@ -30,6 +34,7 @@ GAME_PROCESSES = {
 GAME_PROCESSES |= {name.removesuffix(".exe") for name in GAME_PROCESSES}
 GAME_PROCESSES |= {"dota 2", "world of warcraft", "leagueoflegends", "baldur's gate 3", "stardew valley", "hades", "hades ii"}
 HEARTBEAT_SECONDS = 10
+MODEL_FILE = ROOT / "data" / "node" / "models.txt"
 log = logging.getLogger("squadai.worker")
 
 
@@ -115,21 +120,47 @@ def gpu_sample(metrics):
     return None
 
 
-def system_sample(metrics, client, url):
+def extra_models():
+    try:
+        lines = MODEL_FILE.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeError):
+        log.warning("Cannot read models.txt. Only the default model will be shared.")
+        return []
+    return list(dict.fromkeys(name for line in lines if (name := line.strip())
+                              and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./:+-]{0,149}", name)))[:31]
+
+
+def compatible_model(client, url, name):
+    """Only share explicitly enabled local Ollama chat models with sufficient context."""
+    try:
+        response = client.post(url + "/api/show", json={"model": name}, headers={"Authorization": ""}, timeout=2)
+        response.raise_for_status()
+        info = response.json()
+        context = re.search(r"(?m)^\s*num_ctx\s+(\d+)\s*$", info.get("parameters", ""))
+        return bool(not info.get("remote_host") and not info.get("remote_model")
+                    and "completion" in info.get("capabilities", []) and context and int(context[1]) >= 8192)
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def system_sample(metrics, client, url, models):
+    metrics["disk_free_gib"] = disk_gib()
     try:
         memory = psutil.virtual_memory()
         metrics.update(cpu=psutil.cpu_percent(), ram_total=memory.total >> 20,
                        ram_used=(memory.total - memory.available) >> 20)
     except (OSError, psutil.Error):
         pass
-    model = os.getenv("LLM_MODEL", "")
-    if url != "http://127.0.0.1:11434" or not 1 <= len(model) <= 150:
+    if url != "http://127.0.0.1:11434" or not models:
         return
     try:
         response = client.get(url + "/api/ps", headers={"Authorization": ""}, timeout=1)
         response.raise_for_status()
         for item in response.json()["models"]:
-            if item.get("name") == model or item.get("model") == model:
+            model = item.get("name") or item.get("model")
+            if model in models:
                 metrics["loaded_model"] = model
                 size, vram = item.get("size"), item.get("size_vram")
                 if type(size) is int and type(vram) is int and size > 0 and 0 <= vram <= size:
@@ -181,10 +212,12 @@ class Worker:
         self.local_url = origin(required("LOCAL_LLM_URL"), "LOCAL_LLM_URL")
         self.remote = os.getenv("NODE_ENDPOINT_URL") == "pull"
         self.generation = None
+        self.model = required("LLM_MODEL") if self.remote else os.getenv("LLM_MODEL", "").strip()
+        self.models = [self.model] if self.model else []
+        self.checked = {}
         if self.remote:
             if not self.gateway.startswith("https://") or self.local_url != "http://127.0.0.1:11434":
                 raise ValueError("Remote nodes require HTTPS and local Ollama on loopback.")
-            self.model = required("LLM_MODEL")
         else:
             self.endpoint = origin(os.getenv("NODE_ENDPOINT_URL", "").strip() or self.local_url, "NODE_ENDPOINT_URL")
             loopback = {"localhost", "127.0.0.1", "::1"}
@@ -229,13 +262,34 @@ class Worker:
             elif command:
                 log.info("Commands: online, in_game, auto, status, quit.")
 
+    def update_models(self, client, installed):
+        versions = {item["id"]: item.get("created") for item in installed}
+        if not versions or (self.model and self.model not in versions):
+            raise ValueError("Required model unavailable")
+        shared = [self.model or next(iter(versions))]
+        if self.local_url == "http://127.0.0.1:11434":
+            valid = {}
+            for name in extra_models():
+                if name in shared or name not in versions or ":cloud" in name.lower():
+                    continue
+                # Cache checks for unchanged installations, never publish the private inventory.
+                key = (name, versions[name])
+                if key not in self.checked or time.monotonic() - self.checked[key][0] > 60:
+                    self.checked[key] = (time.monotonic(), compatible_model(client, self.local_url, name))
+                valid[key] = self.checked[key]
+                if valid[key][1]:
+                    shared.append(name)
+            self.checked = valid
+        self.models = shared
+
     def complete_remote(self, job, allowed):
         result = {"node_id": self.node_id, "job_id": job["job_id"], "content": None}
         try:
             if allowed and not self.stop.is_set():
                 messages = job["messages"]
                 limit = job["max_tokens"]
-                if (job["model"] != self.model or type(limit) is not int or not 1 <= limit <= 2048
+                model = job["model"]
+                if (model not in self.models or type(limit) is not int or not 1 <= limit <= 2048
                         or not isinstance(messages, list) or not messages
                         or any(not isinstance(m, dict) or set(m) != {"role", "content"}
                                or m["role"] not in ("system", "user", "assistant")
@@ -243,15 +297,16 @@ class Worker:
                         or sum(len(m["content"].encode()) + 64 for m in messages) + limit > 8192):
                     raise ValueError("Invalid job")
                 # Only text goes to local Ollama. Never forward a URL, tools or node credentials.
-                body = {"model": self.model, "messages": messages, "max_tokens": limit,
-                        "stream": False, "reasoning_effort": "none"}
+                body = {"model": model, "messages": messages, "max_tokens": limit, "stream": False}
+                if model == self.model or model.startswith("squadai-qwen3.5:"):
+                    body["reasoning_effort"] = "none"
                 with httpx.Client(timeout=90, trust_env=False) as local:
                     response = local.post(self.local_url + "/v1/chat/completions", json=body)
                     response.raise_for_status()
                     data = response.json()
                     choice = data["choices"][0]
                     text = choice["message"]["content"]
-                    if data.get("model", self.model) != self.model or not isinstance(text, str) or len(text) > 32000:
+                    if data.get("model", model) != model or not isinstance(text, str) or len(text) > 32000:
                         raise ValueError("Invalid local reply")
                     result.update(content=text, truncated=choice.get("finish_reason") == "length")
                     usage = data.get("usage")
@@ -294,9 +349,7 @@ class Worker:
                             health = client.get(self.local_url + "/v1/models",
                                                 headers={"Authorization": f"Bearer {key}" if key else ""})
                             health.raise_for_status()
-                            models = {item["id"] for item in health.json().get("data", [])}
-                            if not models or (os.getenv("LLM_MODEL") and os.environ["LLM_MODEL"] not in models):
-                                raise ValueError("No models installed")
+                            self.update_models(client, health.json().get("data", []))
                         except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
                             # Stop advertising capacity while the inference service is unavailable.
                             with self.lock:
@@ -310,9 +363,11 @@ class Worker:
                         if self.mode != mode:
                             continue
                     if mode != "in_game":
-                        system_sample(metrics, client, self.local_url)
+                        system_sample(metrics, client, self.local_url, self.models)
                     payload = {"node_id": self.node_id, "name": self.name, "status": status,
                                "gpu_model": metrics.pop("adapter", self.gpu), "metrics": metrics or None}
+                    if self.models:
+                        payload["models"] = self.models
                     delay = HEARTBEAT_SECONDS
                     try:
                         if self.remote:

@@ -82,7 +82,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         $python = Get-SquadRuntime
         if (!$python) { exit 0 }
         Write-Host 'Python y Ollama listos. Abriendo SquadAI...'
-        & $python "$PSScriptRoot/launch.py"
+        if ($env:SQUADAI_LAUNCH_MODE -eq "modelos") { & $python "$PSScriptRoot/launch.py" modelos }
+        else { & $python "$PSScriptRoot/launch.py" }
         exit $LASTEXITCODE
     } catch {
         Write-Host $_.Exception.Message

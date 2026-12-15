@@ -63,8 +63,8 @@ class RemoteTests(unittest.TestCase):
         self.registry.write_text("{}")
         self.assertEqual(client.post(POLL, headers=AUTH, json=paused).status_code, 401)
 
-    def start_poll(self, client, pool):
-        future = pool.submit(client.post, POLL, headers=AUTH, json=NODE)
+    def start_poll(self, client, pool, node=NODE):
+        future = pool.submit(client.post, POLL, headers=AUTH, json=node)
         for _ in range(100):
             if client.get("/api/nodes", headers=CHAT).json():
                 return future
@@ -94,6 +94,18 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(client.get("/api/nodes", headers=CHAT).json()[0]["output_tokens"], 7)
             self.assertEqual((answer["node_name"], answer["model_name"], answer["content"]), ("Test PC", MODEL, "Hello"))
             self.assertEqual(client.post(RESULT, headers=AUTH, json=result).status_code, 409)
+
+    def test_remote_node_receives_only_the_selected_model(self):
+        client = self.gateway()
+        chat = client.post("/api/chats", headers=CHAT).json()["id"]
+        with ThreadPoolExecutor(2) as pool:
+            poll = self.start_poll(client, pool, {**NODE, "models":[MODEL, "second"]})
+            turn = pool.submit(client.post, f"/api/chats/{chat}/message", headers=CHAT,
+                               json={"content":"Hi", "model":"second"})
+            job = poll.result(timeout=3).json()
+            self.assertEqual(job["model"], "second")
+            client.post(RESULT, headers=AUTH, json={"node_id":"remote", "job_id":job["job_id"], "content":"OK"}).raise_for_status()
+            self.assertEqual(turn.result().json()["assistant_message"]["model_name"], "second")
 
     def test_revocation_during_wait_prevents_prompt_delivery(self):
         client = self.gateway()

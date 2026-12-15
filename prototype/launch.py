@@ -31,6 +31,9 @@ def claim(code):
 
 
 def main():
+    if sys.argv[1:] == ["modelos"]:
+        import models
+        return models.main()
     print(f"SquadAI   {PUBLIC_GATEWAY}", flush=True)
     webbrowser.open(PUBLIC_GATEWAY + "/")
     state = setup_node.STATE

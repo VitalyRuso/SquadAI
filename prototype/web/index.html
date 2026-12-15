@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>SquadAI · Chat</title>
-  <link rel="stylesheet" href="/style.css?v=4">
-  <script src="/app.js?v=4" defer></script>
+  <link rel="stylesheet" href="/style.css?v=5">
+  <script src="/capacity.js?v=5" defer></script>
+  <script src="/app.js?v=5" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -40,11 +41,16 @@
         <form id="composer" class="composer">
           <label for="prompt" class="sr-only">Mensaje</label>
           <textarea id="prompt" rows="2" maxlength="32000" placeholder="Escribe a SquadAI…" required></textarea>
-          <div class="target-picker">
-            <label for="target">Responder con</label>
-            <select id="target" aria-describedby="target-hint" disabled>
-              <option value="">Automático</option>
-            </select>
+          <div class="selectors">
+            <div class="target-picker">
+              <label for="target">Responder con</label>
+              <select id="target" aria-describedby="target-hint" disabled><option value="">Automático</option></select>
+            </div>
+            <div class="target-picker">
+              <label for="model">Modelo</label>
+              <select id="model" aria-describedby="target-hint" disabled></select>
+              <button id="catalog" type="button" class="quiet" aria-haspopup="dialog" disabled>Catálogo</button>
+            </div>
           </div>
           <button id="send" class="send" type="submit" aria-label="Enviar mensaje">↑</button>
         </form>
@@ -52,6 +58,41 @@
       </div>
     </main>
   </div>
+  <dialog id="catalog-dialog" aria-labelledby="catalog-title">
+    <div class="monitor-top">
+      <div><h2 id="catalog-title">Modelos y capacidad</h2><span class="muted" id="catalog-time"></span></div>
+      <form method="dialog"><button class="quiet" aria-label="Cerrar catálogo">Cerrar</button></form>
+    </div>
+    <div class="catalog-layout">
+      <div class="catalog-list">
+        <label for="catalog-model">Comparar un modelo con tu red</label>
+        <select id="catalog-model"></select>
+        <p id="suggestion"></p>
+        <div id="catalog-detail"></div>
+        <button id="use-model" type="button" class="new-chat primary" disabled>Usar en este chat</button>
+        <details id="install-info">
+          <summary>Cómo instalarlo en un PC</summary>
+          <p>En el PC que lo compartirá, abre la carpeta de SquadAI, ejecuta <code>git pull --ff-only</code> y reinicia el nodo si estaba activo. Después usa el comando de tu sistema.</p>
+          <p>Windows <code>.&#92;run modelos</code><br>Linux o Mac <code>./squadai modelos</code></p>
+          <p>Pega el identificador de Ollama y confirma la descarga. El nodo lo compartirá tras la prueba local.</p>
+          <button type="button" class="quiet" id="copy-model">Copiar identificador</button>
+        </details>
+      </div>
+      <div class="capacity">
+        <div id="projection" aria-live="polite"></div>
+        <div class="network-root">Coordinador · SquadAI</div>
+        <div id="network-tree"></div>
+        <form id="simulate">
+          <h3>Simular otro PC <small>GiB</small></h3>
+          <label>VRAM<input id="sim-gpu" type="number" min="0" max="2048" value="16" required></label>
+          <label>RAM<input id="sim-ram" type="number" min="1" max="8192" value="32" required></label>
+          <label>Disco libre<input id="sim-disk" type="number" min="0" max="99999" value="100" required></label>
+          <button class="quiet" type="submit">+ Añadir</button>
+        </form>
+      </div>
+    </div>
+    <p class="monitor-notes">La proyección cuenta los PCs listos o con capacidad estimada y disco confirmado. Cada respuesta usa un PC. Añadir equipos permite más respuestas simultáneas. Las memorias de varios PCs no se suman. Estimación para 8K de contexto con 2 GiB de margen sobre la descarga, 3 GiB para el sistema si se usa RAM y 1 GiB de margen en disco. La versión de Ollama, los controladores y la carga del equipo pueden cambiar el resultado.</p>
+  </dialog>
   <dialog id="monitor-dialog" aria-labelledby="monitor-title">
     <div class="monitor-top">
       <div><h2 id="monitor-title">Monitor de la red</h2><span class="muted" id="monitor-time"></span></div>

@@ -230,6 +230,33 @@ class GatewayTests(unittest.TestCase):
         with TestClient(another) as client:
             self.assertEqual(len(client.get(f"/api/chats/{chat}/messages", headers=CHAT).json()), 2)
 
+    def test_model_selection_routes_and_persists_per_chat(self):
+        for i, models in enumerate((["first"], ["second"]), 1):
+            report = node(node_id=f"gpu-{i}", ip=f"192.168.1.10{i}")
+            self.client.post("/api/nodes/heartbeat", json={**report, "models": models}, headers=WORKER).raise_for_status()
+        self.models = ["first", "second", "personal"]
+        chat = self.create()
+        self.assertEqual(self.send(chat, content="Hi", model="second").status_code, 200)
+        self.assertEqual(self.hosts[-1], "192.168.1.102")
+        self.assertEqual(self.send(chat, content="More").status_code, 200)
+        self.assertEqual(self.calls[-1]["model"], "second")
+        self.assertEqual(self.send(chat, content="Switch", model="first", node_id="gpu-2").status_code, 503)
+        self.assertEqual(self.send(chat, retry=True, node_id=None).status_code, 200)
+        self.assertEqual(self.hosts[-1], "192.168.1.101")
+        self.assertEqual([m["model_name"] for m in self.history(chat) if m["role"] == "assistant"],
+                         ["second", "second", "first"])
+        self.assertEqual(self.send(chat, content="Stop", model="personal").status_code, 503)
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.send(chat, retry=True, model="private model").status_code, 422)
+
+    def test_model_catalog_private_and_cached(self):
+        with patch("gateway.main.catalog", return_value={"items": [], "checked": 1}) as fetch:
+            self.assertEqual(self.client.get("/api/models").status_code, 401)
+            fetch.assert_not_called()
+            for _ in range(2):
+                self.assertEqual(self.client.get("/api/models", headers=CHAT).status_code, 200)
+            fetch.assert_called_once()
+
     def test_chat_model_is_pinned_and_missing_model_does_not_fall_back(self):
         self.beat(); chat = self.create()
         self.assertEqual(self.send(chat, content="First").status_code, 200)
@@ -312,7 +339,7 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(client.post("/api/nodes/heartbeat", headers=alice, json=node()).status_code, 401)
             self.assertEqual(client.get("/api/chats").status_code, 401)
             client.post("/api/nodes/heartbeat", headers=WORKER, json=node())
-            app.state.reservations["gpu-1"] = ("alice", chat, 0)
+            app.state.reservations["gpu-1"] = ("alice", chat, 0, "test-model")
             self.assertEqual(client.get("/api/nodes", headers=alice).json()[0]["active_chat"], chat)
             self.assertIsNone(client.get("/api/nodes", headers=bob).json()[0]["active_chat"])
             app.state.reservations.clear()

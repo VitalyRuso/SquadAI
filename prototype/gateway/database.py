@@ -124,7 +124,7 @@ class Database:
             VALUES (:chat_id, :role, :content, :node_name, :model_name, :gpu_model, :created_at)""", message)
         return {"id": cursor.lastrowid, **message}
 
-    def prepare_message(self, chat_id, content, retry, owner="local", node_id=...):
+    def prepare_message(self, chat_id, content, retry, owner="local", node_id=..., model=None):
         """Save a new user turn or reuse an unanswered turn, returning a stable history."""
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -132,8 +132,7 @@ class Database:
             # Omission keeps the previous choice on retry. Explicit null restores automatic routing.
             if node_id is ...:
                 node_id = db.execute("SELECT preferred_node_id FROM chats WHERE id=?", (chat_id,)).fetchone()[0]
-            else:
-                db.execute("UPDATE chats SET preferred_node_id=? WHERE id=?", (node_id, chat_id))
+            db.execute("UPDATE chats SET preferred_node_id=?, model_name=? WHERE id=?", (node_id, model, chat_id))
             history = [dict(row) for row in db.execute(
                 "SELECT * FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,))]
             if retry:

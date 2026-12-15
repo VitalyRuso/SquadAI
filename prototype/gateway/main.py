@@ -24,9 +24,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 try:
     from .access import Access
+    from .catalog import catalog
     from .database import ChatNotFound, Database, OFFLINE_AFTER_SECONDS, PendingMessageError
 except ImportError:
     from access import Access
+    from catalog import catalog
     from database import ChatNotFound, Database, OFFLINE_AFTER_SECONDS, PendingMessageError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,22 +70,24 @@ class BodyLimitMiddleware:
         await self.app(scope, replay, send)
 
 
+ModelId = Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9][A-Za-z0-9_./:+-]*$")]
 NodeId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]
 Percent = Annotated[float, Field(ge=0, le=100)]
-MemoryMiB = Annotated[int, Field(ge=0, le=2**31)]
+MemoryAmount = Annotated[int, Field(ge=0, le=2**31)]
 
 
 class Metrics(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     cpu: Percent | None = None
     gpu: Percent | None = None
-    ram_used: MemoryMiB | None = None
-    ram_total: MemoryMiB | None = None
-    vram_used: MemoryMiB | None = None
-    vram_total: MemoryMiB | None = None
+    ram_used: MemoryAmount | None = None
+    ram_total: MemoryAmount | None = None
+    vram_used: MemoryAmount | None = None
+    vram_total: MemoryAmount | None = None
     temperature: Annotated[int, Field(ge=-50, le=200)] | None = None
     loaded_model: Annotated[str, Field(min_length=1, max_length=150)] | None = None
     model_gpu: Percent | None = None
+    disk_free_gib: MemoryAmount | None = None
 
     @model_validator(mode="after")
     def check_memory(self):
@@ -100,6 +104,7 @@ class NodeStatus(BaseModel):
     gpu_model: Annotated[str, Field(min_length=1, max_length=100)]
     status: Literal["online", "in_game"]
     metrics: Metrics | None = None
+    models: Annotated[list[ModelId], Field(min_length=1, max_length=32)] | None = None
 
 
 class Heartbeat(NodeStatus):
@@ -129,6 +134,7 @@ class MessageInput(BaseModel):
     content: Annotated[str | None, Field(max_length=32000)] = None
     retry: bool = False
     node_id: NodeId | None = None
+    model: ModelId | None = None
 
     @model_validator(mode="after")
     def validate_turn(self):
@@ -300,11 +306,16 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
 
     async def record_node(payload, endpoint):
         key = payload.node_id
-        node = await asyncio.to_thread(db.heartbeat, {**payload.model_dump(exclude={"metrics"}), "endpoint_url": endpoint})
+        node = await asyncio.to_thread(db.heartbeat, {**payload.model_dump(exclude={"metrics", "models"}), "endpoint_url": endpoint})
         now = time.monotonic()
-        since, last, _ = samples.get(key, (now, now, None))
-        samples[key] = (since if now - last <= OFFLINE_AFTER_SECONDS else now, now, payload.metrics)
+        since, last, _, _ = samples.get(key, (now, now, None, None))
+        samples[key] = (since if now - last <= OFFLINE_AFTER_SECONDS else now, now, payload.metrics, payload.models)
         return node
+
+    def shared_models(key):
+        # Older workers accept only the gateway's original default.
+        models = samples[key][3] if key in samples else None
+        return models if models is not None else ([model_override] if model_override else [])
 
     @app.post("/api/nodes/heartbeat")
     async def heartbeat(payload: Heartbeat, authorization: Annotated[str | None, Header()] = None):
@@ -326,7 +337,7 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
         if await require_node(node_id, authorization) != f"pull://{node_id}":
             raise HTTPException(403, "This credential cannot collect remote jobs.")
         if not model_override or not (users or chat_token):
-            raise HTTPException(503, "Remote nodes require a fixed model and authenticated chats.")
+            raise HTTPException(503, "Remote nodes require a default model and authenticated chats.")
 
     @app.post("/api/nodes/poll")
     async def poll(payload: NodeStatus, authorization: Annotated[str | None, Header()] = None):
@@ -447,11 +458,31 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
             node["active_chat"] = task[1] if task and task[0] == owner else None
             node["elapsed"] = int(time.monotonic() - task[2]) if task else None
             node["claimed"] = bool(task and (key not in jobs or jobs[key]["claimed"]))
-            since, last, metrics = samples.get(key, (0, 0, None))
+            node["models"] = shared_models(key) if node["status"] != "offline" else []
+            node["active_model"] = task[3] if task else None
+            since, last, metrics, _ = samples.get(key, (0, 0, None, None))
             live = node["status"] != "offline" and last and time.monotonic() - last <= OFFLINE_AFTER_SECONDS
             node["connected_seconds"] = int(time.monotonic() - since) if live else None
-            node["metrics"] = metrics if live and (task or (node["sharing"] and node["status"] == "online")) else None
+            visible = live and (task or (node["sharing"] and node["status"] == "online"))
+            node["metrics"] = metrics.model_dump(exclude={"disk_free_gib"}) if metrics and visible else None
+            if node["can_control"] and live and metrics:
+                node["disk_free_gib"] = metrics.disk_free_gib
         return nodes
+
+    catalog_lock = asyncio.Lock()
+    cached_catalog = None
+    expires = 0
+
+    @app.get("/api/models", dependencies=[Depends(require_chat_access)])
+    async def model_catalog():
+        nonlocal expires, cached_catalog
+        async with catalog_lock:
+            if time.monotonic() >= expires:
+                fresh = await asyncio.to_thread(catalog)
+                if fresh["checked"] or not cached_catalog:
+                    cached_catalog = fresh
+                expires = time.monotonic() + (3600 if fresh["checked"] else 300)
+            return cached_catalog
 
     @app.get("/api/runtime")
     async def runtime(owner: str = Depends(require_chat_access), authorization: Annotated[str | None, Header()] = None):
@@ -485,12 +516,16 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
     async def messages(chat_id: str, owner: str = Depends(require_chat_access)):
         return await asyncio.to_thread(db.get_messages, chat_id, owner)
 
-    async def reserve_node(state, owner, chat_id, node_id):
+    async def reserve_node(state, owner, chat_id, node_id, model):
         async with state.scheduler_lock:
             nodes = await asyncio.to_thread(db.list_nodes)
             if node_id is not None:
                 nodes = [n for n in nodes if n["node_id"] == node_id]
             online = [n for n in nodes if n["status"] == "online" and n["sharing"]]
+            if model and online:
+                online = [n for n in online if not (offered := shared_models(n["node_id"])) or model in offered]
+                if not online:
+                    raise HTTPException(503, "El modelo elegido no está disponible en ese equipo o red. Cambia de modelo o de PC y reintenta.")
             available = [n for n in online if n["node_id"] not in state.reservations
                          and n["endpoint_url"] not in state.reserved_endpoints]
             if not available:
@@ -501,7 +536,7 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
                            "All GPUs are paused, In Game or Offline. Retry when a node is Online.")
                 raise HTTPException(503, message, headers={"Retry-After": "10"})
             node = min(available, key=lambda n: (state.last_assigned.get(n["node_id"], 0), n["node_id"]))
-            state.reservations[node["node_id"]] = (owner, chat_id, time.monotonic())
+            state.reservations[node["node_id"]] = (owner, chat_id, time.monotonic(), model)
             state.reserved_endpoints.add(node["endpoint_url"])
             state.last_assigned[node["node_id"]] = time.monotonic()
             return node
@@ -512,7 +547,7 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
         try:
             async with asyncio.timeout(inference_timeout):
                 if remote:
-                    models = [model_override]
+                    models = shared_models(node["node_id"])
                 else:
                     base = validate_endpoint(node["endpoint_url"], allowed_hosts)
                     response = await client.get(f"{base}/v1/models")
@@ -528,7 +563,8 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
                 if context_tokens and sum(len(m["content"].encode("utf-8")) + 64 for m in messages) + max_tokens > context_tokens:
                     raise HTTPException(413, "This chat exceeds the conservative context budget. Start a new chat; no history was silently removed.")
                 body = {"model": model, "messages": messages, "stream": False, "max_tokens": max_tokens,
-                        **({"reasoning_effort": reasoning} if reasoning else {})}
+                        **({"reasoning_effort": reasoning} if reasoning and
+                           (model == model_override or model.startswith("squadai-qwen3.5:")) else {})}
                 if remote:
                     content, truncated, tokens = await remote_completion(node["node_id"], body)
                 else:
@@ -558,21 +594,21 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
     async def send_message(chat_id: str, payload: MessageInput, request: Request,
                            owner: str = Depends(require_chat_access)):
         state = request.app.state
-        await asyncio.to_thread(db.get_chat_model, chat_id, owner)
+        previous = await asyncio.to_thread(db.get_chat_model, chat_id, owner)
         if chat_id in state.chat_locks:
             raise HTTPException(409, "This chat is already processing a message.")
         state.chat_locks.add(chat_id)
         node = None
         try:
+            selected = payload.model or previous or model_override or None
             user_message, history, target = await asyncio.to_thread(
                 db.prepare_message, chat_id, payload.content, payload.retry, owner,
-                payload.node_id if "node_id" in payload.model_fields_set else ...)
+                payload.node_id if "node_id" in payload.model_fields_set else ..., selected)
             if sum(len(m["content"]) for m in history) > max_history_chars:
                 raise HTTPException(413, "Conversation history exceeds the configured limit. Start a new chat.")
-            node = await reserve_node(state, owner, chat_id, target)
+            node = await reserve_node(state, owner, chat_id, target, selected)
             started = time.monotonic()
-            pinned_model = await asyncio.to_thread(db.get_chat_model, chat_id, owner)
-            content, model, tokens = await infer(state, node, history, pinned_model)
+            content, model, tokens = await infer(state, node, history, selected)
             assistant = await asyncio.to_thread(db.save_assistant, chat_id, content, node, model,
                                                 owner, tokens, time.monotonic() - started)
             return {"user_message": user_message, "assistant_message": assistant}

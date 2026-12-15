@@ -56,9 +56,8 @@ The database is `prototype/data/local.sqlite3`, excluded from Git. Existing data
 are upgraded additively to store the model identifier without deleting messages.
 Local settings, histories and model files must never be committed.
 
-Responses show the node and exact requested model identifier. A chat pins its model
-after its first successful answer; a missing model causes an error instead of a
-silent substitution. General-assistant instructions are in `gateway/main.py`.
+Responses show the node and exact requested model identifier. Each chat remembers the model chosen on send or retry. A missing model blocks
+the request until you choose another one or an eligible PC returns. General-assistant instructions are in `gateway/main.py`.
 The local model uses an 8192-token context and requests at most 1024 output tokens,
 with thinking disabled for this first trial. The gateway applies a conservative
 UTF-8 byte budget plus message overhead for Qwen ChatML, not an exact token count.
@@ -298,3 +297,34 @@ receives the chat history. Use a new chat for a private hardware test.
 selection or JSON `null` for automatic routing. Omitting it keeps the saved
 choice. A paused, offline, busy or missing target returns 503 and keeps the
 turn pending. Retry after it returns, or explicitly select another PC.
+
+### Modelo and Catálogo
+
+Choose **Modelo** beside the PC picker. The gateway schedules only nodes
+offering that model. A different choice on send or retry updates the chat
+preference while earlier replies retain their original labels. The chat
+history follows the request. Older workers offer the configured default only.
+
+**Catálogo** compares recent local releases from the [Ollama library](https://ollama.com/search?c=local&o=newest)
+with the active PCs. The authenticated gateway checks the library and public
+manifest sizes up to once per hour when opened, keeping a short offline list.
+Hardware information stays in SquadAI. Only the owner sees the free disk estimate,
+which uses the process's OLLAMA_MODELS or an OS default and can differ from a
+custom Ollama service path. Sizes, memory and concurrency are planning estimates.
+Each simulated PC adds one potential parallel slot only if it fits individually.
+Simulated PCs stay in the tab and never receive jobs.
+
+To add a model, update and restart the node, copy its Ollama identifier in
+**Catálogo**, run `.\run modelos` in Windows PowerShell or `./squadai modelos` on
+Linux/macOS from the repository root, and paste the identifier. Check the
+model license, free space and hardware before confirming. The local installer
+verifies the manifest, reuses local files or downloads through Ollama, creates
+a SquadAI alias with 8192 context tokens and tries a short chat. Successful
+additional aliases go in `prototype/data/node/models.txt` (one ID per line).
+Remove a line to stop offering that model after the next health check.
+The base onboarding model remains required. No web request starts a download.
+
+Deploy gateway and web files together before updating nodes. Include
+`gateway/catalog.py` on both sides and `web/capacity.js` on the gateway.
+The worker reports only the configured default and enabled local text models,
+up to 31 extras. HTTPS jobs are restricted to the advertised list.
