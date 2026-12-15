@@ -56,12 +56,56 @@ On Windows use `py -3` instead of `python3`. Subsequent connections use:
 python3 prototype/setup_node.py --run
 ```
 
-Keep the terminal open. Worker commands are `status`, `auto`, `online`, `in_game`
-and `quit`; Ctrl+C stops the worker, tunnel and any Ollama process started by this
-session. It leaves an already-running Ollama service alone. A broken SSH connection
-stops the worker; rerun `--run` to reconnect. This version does not install autostart
-services or silently reconnect in the background. Never run two instances for the
-same node. Existing manually configured systemd nodes can continue as before.
+After admission, the wizard asks whether to keep the node in the background,
+which sharing mode to use, whether to pause on battery (recommended default), and
+whether to start automatically at user login. The background choice uses systemd
+user services on Linux, a LaunchAgent on macOS, or an interactive-user Scheduled
+Task on Windows. It never requests an administrator password or enables system-wide
+startup. Run the node as your normal user, without `sudo`. Linux background operation requires a working systemd user manager;
+otherwise keep foreground mode. Keep this repository and its `.venv` at their installed paths.
+
+If you choose foreground mode, keep the terminal open. Commands there are `status`,
+`auto`, `online`, `in_game` and `quit`; Ctrl+C stops that session. An already-running
+Ollama service is left running. Foreground sessions do not automatically reconnect.
+The same node cannot run a foreground session and a background session together.
+
+## Background controls
+
+From the repository root (Windows: replace `python3` with `py -3`):
+
+```bash
+python3 prototype/setup_node.py --status
+python3 prototype/setup_node.py --mode in_game    # pause sharing
+python3 prototype/setup_node.py --mode auto       # resume automatic sharing
+python3 prototype/setup_node.py --mode online     # manual availability; battery policy still applies
+python3 prototype/setup_node.py --battery pause   # pause when unplugged
+python3 prototype/setup_node.py --battery share   # explicitly allow battery use
+python3 prototype/setup_node.py --stop
+python3 prototype/setup_node.py --background     # start again with saved preferences
+python3 prototype/setup_node.py --autostart enable
+python3 prototype/setup_node.py --autostart disable
+python3 prototype/setup_node.py --uninstall-service
+```
+
+A stopped background node can start again at the next login if autostart remains
+enabled. Use `--autostart disable` or uninstall the service to prevent that.
+Toggling autostart restarts an active node; it preserves a stopped node's state.
+Uninstalling startup preserves node keys, invitations, models and conversations.
+
+The background process reconnects after SSH/network failures with a backoff of
+2-60 seconds. It never downloads a model or installs dependencies unattended.
+If it starts its own Ollama, it sets a two-minute model keep-alive to release idle
+memory; a pre-existing Ollama service retains its own configuration. Loading a
+released model adds latency to the first reply. It stops only its own children.
+Sharing-mode and battery changes apply on the next control/heartbeat cycle, not
+as cancellation of an existing generation. Models and gateway state can take up
+to 30 seconds to expire after an unexpected disconnect.
+
+`--status` shows the process, connection, last accepted availability, saved mode,
+battery policy and login preference. Logs rotate at 1 MiB with two backups in
+`prototype/data/node/service.log`; they do not contain prompts or credentials.
+Private settings and status files stay under the ignored `data/node` directory.
+OS startup definitions contain executable paths, not node tokens.
 
 `--check` only checks prerequisites and lists installed local models. It does not
 download, generate keys, connect to the coordinator or modify node configuration.

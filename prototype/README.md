@@ -2,7 +2,9 @@
 
 To contribute a PC to the shared coordinator, use the [guided node setup](NODE_SETUP.md)
 instead of the local single-user launcher below. It supports Linux, Windows and
-macOS, with server-approved invitations and per-device credentials.
+macOS, with server-approved invitations and per-device credentials. The wizard
+can install optional background operation and login startup, with reconnection,
+manual pause and a battery policy. See [background controls](NODE_SETUP.md#background-controls).
 
 ## Local AI trial (this branch)
 
@@ -42,7 +44,7 @@ Edit `NODE_NAME` and `GPU_MODEL` in that private file to label your actual machi
 the defaults deliberately make no claim about GPU hardware. Availability checks
 run every 10 seconds; the gateway expires stale nodes after 30 seconds. Wait for
 the first heartbeat before sending a message. The local worker supports NVIDIA
-utilization detection on Linux, but its game-process list targets Windows; it
+utilization detection on Linux, but process-name detection covers known games only; it
 cannot guarantee immediate game detection or interrupt a running generation.
 
 The launcher binds only to loopback and rejects non-local URLs and HTTP Host headers.
@@ -255,7 +257,7 @@ The automated tests use a mock OpenAI-compatible server and mocked GPU detection
 
 ### Build verification
 
-The local-AI branch passes 37 Python prototype tests and 6 root scheduler simulation
+The local-AI branch passes 48 Python prototype tests and 6 root scheduler simulation
 tests. Real Ollama inference and follow-up context were checked on an RTX 5070;
 the Ubuntu gateway and HTTPS chat were exercised from a browser. Windows GPUs,
 additional nodes, queue recovery and full production load remain unvalidated.

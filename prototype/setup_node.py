@@ -29,8 +29,8 @@ def ask(message, default=""):
     return answer or default
 
 
-def confirm(message):
-    return ask(message + " (y/n)", "n").lower() in {"y", "yes", "s", "si", "sí"}
+def confirm(message, default="n"):
+    return ask(message + " (y/n)", default).lower() in {"y", "yes", "s", "si", "sí"}
 
 
 def local_api(path, body=None, timeout=5):
@@ -55,18 +55,18 @@ def prerequisites():
     print(f"System: {platform.system()} {platform.machine()} | Python {platform.python_version()}")
 
 
-def ensure_ollama(children, log):
+def ensure_ollama(children, log, *, interactive=True, stop=None):
     try:
         local_api("/api/version")
         return
     except (OSError, ValueError):
-        if not confirm("Ollama is not responding. Start it on localhost for this session?"):
+        if interactive and not confirm("Ollama is not responding. Start it on localhost for this session?"):
             raise ValueError("Start Ollama, then rerun setup.")
-    env = {**os.environ, "OLLAMA_HOST": "127.0.0.1:11434", "OLLAMA_NO_CLOUD": "1"}
+    env = {**os.environ, "OLLAMA_HOST": "127.0.0.1:11434", "OLLAMA_NO_CLOUD": "1", "OLLAMA_KEEP_ALIVE": "2m"}
     child = subprocess.Popen(["ollama", "serve"], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
     children.append(child)
     for _ in range(50):
-        if child.poll() is not None:
+        if (stop is not None and stop.is_set()) or child.poll() is not None:
             break
         try:
             local_api("/api/version")
@@ -157,7 +157,7 @@ def stop_children(children):
                 child.wait()
 
 
-def run_node(invite, request, python, children, log):
+def connect_node(invite, request, children, log, stop=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         local_port = sock.getsockname()[1]
@@ -170,6 +170,8 @@ def run_node(invite, request, python, children, log):
                "endpoint_url": f"http://127.0.0.1:{invite['remote_port']}", "status": "in_game"}
     # Check admission while paused, before starting to advertise computation.
     for _ in range(40):
+        if stop is not None and stop.is_set():
+            raise InterruptedError("Node is stopping.")
         if tunnel.poll() is not None:
             raise ValueError("SSH connection failed. Check setup.log, the pinned host key and private network reachability.")
         try:
@@ -185,15 +187,29 @@ def run_node(invite, request, python, children, log):
             time.sleep(.25)
     else:
         raise ValueError("The private coordinator connection did not become ready.")
+    return local_port, tunnel, payload
+
+
+def choose_mode():
     manual = platform.system() == "Darwin" or (platform.system() == "Linux" and not shutil.which("nvidia-smi"))
     if manual:
         print("GPU metrics are limited on this system. Auto uses known game-process names; unknown games may be missed. Sharing defaults to paused; choose auto or online explicitly to contribute.")
     mode = ask("Sharing mode: auto, online (manual), in_game (paused)", "in_game" if manual else "auto")
     if mode not in {"auto", "online", "in_game"}:
         raise ValueError("Invalid sharing mode.")
-    config = {"AUTH_TOKEN": invite["worker_token"], "GATEWAY_URL": f"http://127.0.0.1:{local_port}",
-              "LOCAL_LLM_URL": OLLAMA, "NODE_ENDPOINT_URL": payload["endpoint_url"], "NODE_ID": request["node_id"],
+    return mode
+
+
+def worker_environment(invite, request, local_port):
+    return {"AUTH_TOKEN": invite["worker_token"], "GATEWAY_URL": f"http://127.0.0.1:{local_port}",
+              "LOCAL_LLM_URL": OLLAMA, "NODE_ENDPOINT_URL": f"http://127.0.0.1:{invite['remote_port']}", "NODE_ID": request["node_id"],
               "NODE_NAME": request["name"], "GPU_MODEL": request["gpu_label"], "LLM_MODEL": MODEL, "LLM_API_KEY": ""}
+
+
+def run_node(invite, request, python, children, log):
+    local_port, tunnel, payload = connect_node(invite, request, children, log)
+    mode = choose_mode()
+    config = worker_environment(invite, request, local_port)
     worker = subprocess.Popen([str(python), str(ROOT / "node-worker" / "worker.py"), "--mode", mode],
                               env={**os.environ, **config})
     children.append(worker)
@@ -211,7 +227,19 @@ def main():
     parser.add_argument("--invite", type=Path, help="Private invitation returned by the coordinator administrator")
     parser.add_argument("--run", action="store_true", help="Reconnect an already approved node")
     parser.add_argument("--check", action="store_true", help="Check prerequisites and local models without changing setup")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--background", action="store_true", help="Start the approved node without keeping this terminal open")
+    actions.add_argument("--status", action="store_true", help="Show background node status")
+    actions.add_argument("--stop", action="store_true", help="Stop the background node for this session")
+    actions.add_argument("--mode", choices=["auto", "online", "in_game"], help="Change the saved sharing mode")
+    actions.add_argument("--battery", choices=["pause", "share"], help="Choose whether battery operation pauses sharing")
+    actions.add_argument("--autostart", choices=["enable", "disable"], help="Enable or disable start at user login")
+    actions.add_argument("--uninstall-service", action="store_true", help="Remove background startup, preserving keys and models")
+    actions.add_argument("--service", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if any((args.background, args.status, args.stop, args.mode, args.battery, args.autostart, args.uninstall_service, args.service)):
+        import node_service
+        return node_service.command(args)
     children = []
     try:
         prerequisites()
@@ -249,7 +277,21 @@ def main():
                     raise ValueError("Invitation was not accepted. No coordinator connection was opened.")
                 private_write(STATE / "invite.json", json.dumps(invite, indent=2) + "\n")
             python = install_worker()
-            run_node(invite, request, python, children, log)
+            import node_service
+            if node_service.running():
+                raise ValueError("This node is already running. Use --status or --stop before opening another session.")
+            if confirm("Run this node in the background so you can close the terminal?"):
+                with node_service.node_lock():
+                    connect_node(invite, request, children, log)
+                    mode = choose_mode()
+                    on_battery = confirm("Pause sharing when running on battery? Recommended for laptops", default="y")
+                    autostart = confirm("Start SquadAI in the background whenever you log in?")
+                    node_service.configure(mode, on_battery, autostart)
+                    stop_children(children)
+                node_service.start()
+            else:
+                with node_service.node_lock():
+                    run_node(invite, request, python, children, log)
     except KeyboardInterrupt:
         print("\nStopping this node session.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:

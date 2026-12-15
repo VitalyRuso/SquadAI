@@ -17,7 +17,7 @@ def main():
     settings = ROOT / ".env.local"
     if not settings.exists():
         template = (ROOT / "local.env.example").read_text(encoding="utf-8")
-        with settings.open("x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
+        with open(settings, "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
             stream.write(template.replace("GENERATED_WORKER_TOKEN", secrets.token_urlsafe(32)))
     load_dotenv(settings, override=True)
     # This launcher is deliberately local-only; remote nodes use the normal worker setup.

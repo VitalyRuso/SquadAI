@@ -153,6 +153,8 @@ class Worker:
         self.wake = threading.Event()
         self.stop = threading.Event()
         self.last = None
+        self.last_heartbeat = None
+        self.last_error = None
 
     def set_mode(self, mode):
         with self.lock:
@@ -178,9 +180,11 @@ class Worker:
             elif command:
                 log.info("Commands: online, in_game, auto, status, quit.")
 
-    def run(self):
-        threading.Thread(target=self.console, name="worker-console", daemon=True).start()
-        log.info("Worker %s started. Commands: online, in_game, auto, status, quit.", self.node_id)
+    def run(self, console=True):
+        if console:
+            threading.Thread(target=self.console, name="worker-console", daemon=True).start()
+        log.info("Worker %s started%s", self.node_id,
+                 ". Commands: online, in_game, auto, status, quit." if console else " in background mode.")
         with httpx.Client(timeout=httpx.Timeout(4, connect=2), trust_env=False,
                           follow_redirects=False, headers={"Authorization": f"Bearer {self.token}"}) as client:
             try:
@@ -201,6 +205,9 @@ class Worker:
                                 raise ValueError("No models installed")
                         except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
                             # Stop advertising capacity while the inference service is unavailable.
+                            with self.lock:
+                                self.last = None
+                                self.last_error = "Inference service unavailable"
                             log.warning("Inference server unavailable; withholding heartbeat.")
                             self.wake.wait(HEARTBEAT_SECONDS)
                             continue
@@ -208,16 +215,25 @@ class Worker:
                         # A console command arriving during detection takes precedence immediately.
                         if self.mode != mode:
                             continue
-                        self.last = status
                     payload = {"node_id": self.node_id, "name": self.name, "gpu_model": self.gpu,
                                "endpoint_url": self.endpoint, "status": status}
                     try:
                         response = client.post(self.gateway + "/api/nodes/heartbeat", json=payload)
                         response.raise_for_status()
+                        with self.lock:
+                            self.last = status
+                            self.last_heartbeat = time.monotonic()
+                            self.last_error = None
                         log.info("Heartbeat accepted: %s (%s).", status, reason)
                     except httpx.HTTPStatusError as exc:
+                        with self.lock:
+                            self.last = None
+                            self.last_error = f"Heartbeat rejected (HTTP {exc.response.status_code})"
                         log.warning("Heartbeat rejected with HTTP %s. Check the token and allowed endpoint IP.", exc.response.status_code)
                     except httpx.RequestError as exc:
+                        with self.lock:
+                            self.last = None
+                            self.last_error = "Gateway unreachable"
                         log.warning("Gateway unreachable (%s); retrying.", type(exc).__name__)
                     self.wake.wait(max(0, HEARTBEAT_SECONDS - (time.monotonic() - started)))
             except KeyboardInterrupt:

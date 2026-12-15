@@ -86,13 +86,34 @@ class WorkerTests(unittest.TestCase):
                 instance.wake.wait = lambda timeout: instance.stop.set()
                 with patch.object(worker.threading.Thread, "start"), patch.object(worker.httpx, "Client",
                         side_effect=lambda **kwargs: real_client(transport=httpx.MockTransport(upstream), **kwargs)):
-                    instance.run()
+                    instance.run(console=False)
+            self.assertEqual(instance.last, "online" if healthy else None)
+            self.assertEqual(instance.last_error is None, healthy)
             self.assertNotIn("worker-secret", calls[0].headers.get("Authorization", ""))
             self.assertEqual(len(calls), 2 if healthy else 1)
             if healthy:
                 self.assertEqual(calls[1].headers["Authorization"], "Bearer worker-secret")
                 self.assertEqual(json.loads(calls[1].content)["status"], "online")
 
+
+    def test_rejected_heartbeat_is_not_reported_as_available(self):
+        env = {"GATEWAY_URL": "http://127.0.0.1:8765", "NODE_ID": "local", "NODE_NAME": "GPU", "GPU_MODEL": "GPU",
+               "LOCAL_LLM_URL": "http://127.0.0.1:11434", "NODE_ENDPOINT_URL": "http://127.0.0.1:11434",
+               "AUTH_TOKEN": "worker-secret", "LLM_API_KEY": "", "LLM_MODEL": "local-model"}
+        def upstream(request):
+            if request.url.port == 11434:
+                return httpx.Response(200, json={"data": [{"id": "local-model"}]})
+            return httpx.Response(401, json={"detail": "revoked"})
+        real_client = httpx.Client
+        with patch.dict(worker.os.environ, env):
+            instance = worker.Worker("online")
+            instance.wake.wait = lambda timeout: instance.stop.set()
+            with patch.object(worker.httpx, "Client",
+                    side_effect=lambda **kwargs: real_client(transport=httpx.MockTransport(upstream), **kwargs)):
+                instance.run(console=False)
+        self.assertIsNone(instance.last)
+        self.assertIsNone(instance.last_heartbeat)
+        self.assertIn("401", instance.last_error)
 
 if __name__ == "__main__":
     unittest.main()
