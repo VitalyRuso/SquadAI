@@ -274,7 +274,9 @@ class Worker:
             threading.Thread(target=self.console, name="worker-console", daemon=True).start()
         log.info("Worker %s started%s", self.node_id,
                  ". Commands: online, in_game, auto, status, quit." if console else " in background mode.")
+        # Retire idle sockets before the gateway's five-second keep-alive cutoff.
         with httpx.Client(timeout=httpx.Timeout(4, connect=2), trust_env=False,
+                          limits=httpx.Limits(keepalive_expiry=3),
                           follow_redirects=False, headers={"Authorization": f"Bearer {self.token}"}) as client:
             try:
                 while not self.stop.is_set():
