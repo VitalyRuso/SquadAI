@@ -38,7 +38,8 @@ class ModelTests(unittest.TestCase):
         self.enterContext(patch.object(models, "manifest_size", return_value=3*catalog.GIB))
         disk = self.enterContext(patch.object(models, "disk_gib", return_value=2))
         confirm = self.enterContext(patch.object(models.setup, "confirm", return_value=False))
-        run = self.enterContext(patch.object(models.subprocess, "run"))
+        # Only stub Ollama. Windows private file permissions need the real whoami and icacls.
+        run = self.enterContext(patch.object(models, "subprocess")).run
         api = self.enterContext(patch.object(models.setup, "local_api", return_value={"models": []}))
         with self.assertRaises(ValueError):
             models.install("demo:latest")
