@@ -29,7 +29,7 @@ log = logging.getLogger("squadai.service")
 def identity():
     request = validate_request(load_json(setup.STATE / "request.json"))
     invite = validate_invite(load_json(setup.STATE / "invite.json"), request)
-    if not (setup.STATE / "id_ed25519").is_file():
+    if invite["version"] == 1 and not (setup.STATE / "id_ed25519").is_file():
         raise ValueError("Node private key is missing. Rerun setup.")
     return request, invite
 
@@ -321,7 +321,7 @@ def serve():
                     connected_at = time.monotonic()
                     stable_since = connected_at
                     last_status = None
-                    while not stop_event.is_set() and tunnel.poll() is None and thread.is_alive():
+                    while not stop_event.is_set() and (tunnel is None or tunnel.poll() is None) and thread.is_alive():
                         value = settings()
                         if time.monotonic() - stable_since >= 30:
                             delay = 2
@@ -355,7 +355,12 @@ def serve():
                         if thread:
                             thread.join(timeout=10)
                             worker_hung = thread.is_alive()
-                    if gateway_port is not None:
+                    if payload is not None and invite["version"] == 2:
+                        try:
+                            setup.pause_remote(invite, payload)
+                        except (OSError, ValueError):
+                            pass
+                    elif gateway_port is not None:
                         try:
                             probe = urllib.request.Request(f"http://127.0.0.1:{gateway_port}/api/nodes/heartbeat",
                                 data=json.dumps(payload).encode(), headers={"Content-Type": "application/json",

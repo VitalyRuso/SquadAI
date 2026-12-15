@@ -15,7 +15,8 @@ Browser -> Pages -> private squadai Worker -> scoped VPC Service -> Ubuntu 127.0
 
 This path does not use a personal-domain origin. Chat tokens, ownership checks and
 SQLite history remain on Ubuntu. Private node SSH connections and enrollment are
-unchanged. The public entry point does not accept node heartbeats.
+unchanged. The public entry point blocks the SSH heartbeat route. HTTPS nodes use
+separately authenticated POST requests to /api/nodes/poll and /api/nodes/result.
 
 The account and service IDs in the configuration are identifiers, not credentials.
 Another account needs its own VPC Service and binding IDs. Never commit OAuth

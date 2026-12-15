@@ -68,9 +68,8 @@ The model is a starting candidate, not claimed equivalent to frontier hosted mod
 
 Run the web and gateway continuously on Ubuntu with a dedicated service user and
 systemd, using a reliable local SQLite disk and backups. Ollama stays on GPU PCs.
-Replace loopback worker settings with reachable private VPN addresses and limit
-inference ports to the coordinator. Keep one gateway process. The existing remote
-worker setup below is a trusted-network prototype, not a production multi-user service.
+Keep one gateway process. For PCs outside the LAN, use an [HTTPS invitation](NODE_SETUP.md#from-another-home-over-https)
+and keep Ollama on loopback. The manual LAN setup below is for a trusted private network.
 
 The Ubuntu pilot uses personal tokens and ownership checks through `CHAT_USERS`;
 see [deployment instructions](deploy/README.md). The legacy `CHAT_AUTH_TOKEN` mode
@@ -225,6 +224,8 @@ All paths below start with `/api`. When configured, send the chat token in `Auth
 | Method | Path | Behavior |
 | --- | --- | --- |
 | POST | `/nodes/heartbeat` | Validate and upsert node status. |
+| POST | `/nodes/poll` | Remote node status and long poll for one assigned job. Requires a scoped node credential. |
+| POST | `/nodes/result` | Accept one reply for the authenticated node and active job ID. |
 | GET | `/nodes` | Return registered nodes, computed status and reservation flag. |
 | GET | `/chats` | List chats in recent-activity order. |
 | POST | `/chats` | Create an empty chat; returns HTTP 201. |
@@ -257,7 +258,7 @@ The automated tests use a mock OpenAI-compatible server and mocked GPU detection
 
 ### Build verification
 
-The local-AI branch passes 48 Python prototype tests and 6 root scheduler simulation
+The local-AI branch passes 55 Python prototype tests and 6 root scheduler simulation
 tests. Real Ollama inference and follow-up context were checked on an RTX 5070;
 the Ubuntu gateway and HTTPS chat were exercised from a browser. Windows GPUs,
 additional nodes, queue recovery and full production load remain unvalidated.

@@ -1,6 +1,7 @@
 """Interactive node setup for Linux, Windows and macOS. Python 3.11+ only."""
 
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ import urllib.request
 import uuid
 import venv
 
-from node_config import MODEL, load_json, private_permissions, private_write, public_key, ssh_command, validate_invite, validate_request
+from node_config import MODEL, PUBLIC_GATEWAY, load_json, private_permissions, private_write, public_key, ssh_command, validate_invite, validate_request
 
 ROOT = Path(__file__).resolve().parent
 STATE = ROOT / "data" / "node"
@@ -44,14 +45,15 @@ def local_api(path, body=None, timeout=5):
     return result
 
 
-def prerequisites():
+def prerequisites(remote=False):
     if sys.version_info < (3, 11):
         raise ValueError("Python 3.11+ is required. Install it, then rerun this command.")
     if platform.system() not in {"Linux", "Windows", "Darwin"}:
         raise ValueError("Supported systems: Linux, Windows and macOS.")
-    missing = [name for name in ("ssh", "ssh-keygen", "ollama") if not shutil.which(name)]
+    tools = ("ollama",) if remote else ("ssh", "ssh-keygen", "ollama")
+    missing = [name for name in tools if not shutil.which(name)]
     if missing:
-        raise ValueError("Missing: " + ", ".join(missing) + ". Install Ollama from https://ollama.com/download and your OS OpenSSH client, then rerun setup.")
+        raise ValueError("Missing: " + ", ".join(missing) + ". Install the missing tools and rerun setup. Ollama: https://ollama.com/download")
     print(f"System: {platform.system()} {platform.machine()} | Python {platform.python_version()}")
 
 
@@ -107,6 +109,8 @@ def prepare_request():
     request_path = STATE / "request.json"
     if request_path.exists():
         request = validate_request(load_json(request_path))
+        if request["version"] != 1:
+            raise ValueError("This is an HTTPS node. Use --run to reconnect.")
         if public_key((STATE / "id_ed25519.pub").read_text()) != public_key(request["public_key"]):
             raise ValueError("Saved request does not match this node's public key.")
         if not (STATE / "id_ed25519").is_file():
@@ -126,6 +130,19 @@ def prepare_request():
                "model": MODEL, "public_key": public_key((STATE / "id_ed25519.pub").read_text())}
     validate_request(request)
     private_write(request_path, json.dumps(request, indent=2) + "\n")
+    return request
+
+
+def remote_request(invite):
+    path = STATE / "request.json"
+    if path.exists():
+        request = load_json(path)
+        validate_invite(invite, request)
+        return request
+    request = {"version": 2, "model": MODEL, "node_id": invite.get("node_id"),
+               "name": ask("Node display name", socket.gethostname()),
+               "gpu_label": ask("Hardware label (use CPU if not GPU accelerated)", platform.machine())}
+    validate_invite(invite, request)
     return request
 
 
@@ -157,7 +174,26 @@ def stop_children(children):
                 child.wait()
 
 
+def pause_remote(invite, payload):
+    connection = http.client.HTTPSConnection(PUBLIC_GATEWAY.removeprefix("https://"), timeout=5)
+    try:
+        connection.request("POST", "/api/nodes/poll", json.dumps(payload).encode(),
+                           {"Content-Type": "application/json", "Authorization": "Bearer " + invite["worker_token"]})
+        response = connection.getresponse()
+        if response.status != 204:
+            raise ValueError(f"Remote admission failed (HTTP {response.status}). Check the invitation and coordinator.")
+    except http.client.HTTPException as exc:
+        raise OSError("Remote coordinator connection failed.") from exc
+    finally:
+        connection.close()
+
+
 def connect_node(invite, request, children, log, stop=None):
+    if invite["version"] == 2:
+        payload = {"node_id": request["node_id"], "name": request["name"], "gpu_model": request["gpu_label"],
+                   "status": "in_game"}
+        pause_remote(invite, payload)
+        return None, None, payload
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         local_port = sock.getsockname()[1]
@@ -201,8 +237,10 @@ def choose_mode():
 
 
 def worker_environment(invite, request, local_port):
-    return {"AUTH_TOKEN": invite["worker_token"], "GATEWAY_URL": f"http://127.0.0.1:{local_port}",
-              "LOCAL_LLM_URL": OLLAMA, "NODE_ENDPOINT_URL": f"http://127.0.0.1:{invite['remote_port']}", "NODE_ID": request["node_id"],
+    remote = invite["version"] == 2
+    return {"AUTH_TOKEN": invite["worker_token"], "GATEWAY_URL": PUBLIC_GATEWAY if remote else f"http://127.0.0.1:{local_port}",
+              "LOCAL_LLM_URL": OLLAMA, "NODE_ENDPOINT_URL": "pull" if remote else f"http://127.0.0.1:{invite['remote_port']}",
+              "NODE_ID": request["node_id"],
               "NODE_NAME": request["name"], "GPU_MODEL": request["gpu_label"], "LLM_MODEL": MODEL, "LLM_API_KEY": ""}
 
 
@@ -215,9 +253,14 @@ def run_node(invite, request, python, children, log):
     children.append(worker)
     print("Node connected. Keep this terminal open. Worker commands: status, auto, online, in_game, quit. Ctrl+C stops this session.")
     while worker.poll() is None:
-        if tunnel.poll() is not None:
+        if tunnel is not None and tunnel.poll() is not None:
             raise ValueError("SSH connection was lost; the worker is stopping. Rerun --run to reconnect.")
         time.sleep(.5)
+    if invite["version"] == 2:
+        try:
+            pause_remote(invite, payload)
+        except (OSError, ValueError):
+            print("Unable to notify coordinator. Availability expires within 30 seconds.")
     if worker.returncode:
         raise ValueError(f"Worker stopped with exit code {worker.returncode}.")
 
@@ -242,13 +285,22 @@ def main():
         return node_service.command(args)
     children = []
     try:
-        prerequisites()
+        if args.invite and args.run:
+            raise ValueError("Use --invite for enrollment or --run to reconnect.")
+        supplied = load_json(args.invite.expanduser()) if args.invite else None
+        if args.run:
+            supplied = load_json(STATE / "invite.json")
+        remote = supplied is not None and supplied.get("version") == 2
+        prerequisites(remote)
         if args.check:
             installed = local_api("/api/tags")
             print("Local models:", ", ".join(item["name"] for item in installed["models"]) or "none")
             print("Model required by this pilot:", MODEL)
             return
         STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+        import node_service
+        if node_service.running():
+            raise ValueError("This node is already running. Use --status or --stop before opening another session.")
         log_path = STATE / "setup.log"
         if not log_path.exists():
             private_write(log_path, "")
@@ -256,30 +308,36 @@ def main():
             ensure_ollama(children, log)
             if args.run:
                 request = validate_request(load_json(STATE / "request.json"))
-                invite = validate_invite(load_json(STATE / "invite.json"), request)
-                if not (STATE / "id_ed25519").is_file():
+                invite = validate_invite(supplied, request)
+                if not remote and not (STATE / "id_ed25519").is_file():
                     raise ValueError("Node private key is missing.")
                 if MODEL not in {item["name"] for item in local_api("/api/tags")["models"]}:
                     raise ValueError("The required model is no longer installed. Rerun setup.")
                 verify_local_model()
             else:
-                print("This node may process other members' prompts. Operators of inference PCs can inspect that content.")
+                print("This node may process other members' prompts and conversation history. Operators of inference PCs can inspect that content.")
                 prepare_model()
-                request = prepare_request()
-                print(f"Send only this public request to your coordinator administrator: {STATE / 'request.json'}")
-                print("Never send id_ed25519. The returned invite is private. The SSH host must be reachable over your LAN or private VPN.")
-                invitation = args.invite or ask("Invitation JSON path (Enter to stop here and resume later)")
-                if not invitation:
-                    return
-                invite = validate_invite(load_json(Path(invitation).expanduser()), request)
-                print(f"Coordinator: {invite['ssh_user']}@{invite['ssh_host']}:{invite['ssh_port']} | Node: {invite['node_id']}")
+                if remote:
+                    invite = supplied
+                    request = remote_request(invite)
+                    print(f"Coordinator: {PUBLIC_GATEWAY} | Node: {request['node_id']} | Outgoing HTTPS only")
+                else:
+                    request = prepare_request()
+                    if supplied is None:
+                        print(f"Send only this public request to your coordinator administrator: {STATE / 'request.json'}")
+                        print("Never send id_ed25519. The returned invite is private. The SSH host must be reachable over your LAN or private VPN.")
+                        invitation = ask("SSH invitation JSON path (Enter to stop here and resume later)")
+                        if not invitation:
+                            return
+                        supplied = load_json(Path(invitation).expanduser())
+                    invite = validate_invite(supplied, request)
+                    print(f"Coordinator: {invite['ssh_user']}@{invite['ssh_host']}:{invite['ssh_port']} | Node: {invite['node_id']}")
                 if not confirm("Trust this administrator-issued invitation and allow this coordinator to use your local model?"):
                     raise ValueError("Invitation was not accepted. No coordinator connection was opened.")
+                if remote:
+                    private_write(STATE / "request.json", json.dumps(request, indent=2) + "\n")
                 private_write(STATE / "invite.json", json.dumps(invite, indent=2) + "\n")
             python = install_worker()
-            import node_service
-            if node_service.running():
-                raise ValueError("This node is already running. Use --status or --stop before opening another session.")
             if confirm("Run this node in the background so you can close the terminal?"):
                 with node_service.node_lock():
                     connect_node(invite, request, children, log)

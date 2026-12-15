@@ -3,7 +3,83 @@
 Downloading a repository never runs code automatically. Start the guided setup
 explicitly after cloning the branch containing this feature.
 
-## Contributor: Linux or macOS
+## From another home over HTTPS
+
+Ask the coordinator administrator for **one private invitation per PC**. This
+file is a reusable bearer credential. Anyone with a copy can act as that node,
+receive assigned conversation histories and return answers until it is revoked.
+Send it privately and keep it outside the repository. Do not paste it in chat,
+a URL or a GitHub issue. Chat login is separate.
+
+Install Git, Python 3.11+ and [Ollama](https://ollama.com/download). Keep Ollama
+on 127.0.0.1. No VPN, OpenSSH, inbound port or router change is needed for this
+mode. Clone the feature branch, or switch to it and pull if already cloned.
+
+```bash
+git clone --branch feature/local-ai-chat https://github.com/VitalyRuso/SquadAI.git
+cd SquadAI
+```
+
+Save the invitation outside the checkout and substitute its real path below.
+On Windows PowerShell run
+
+```powershell
+py -3 prototype/setup_node.py --invite "$HOME/Downloads/SquadAI-invite-example.json"
+```
+
+On Linux or macOS run
+
+```bash
+python3 prototype/setup_node.py --invite "$HOME/Downloads/SquadAI-invite-example.json"
+```
+
+The wizard checks Qwen3.5-9B, asks before downloading or running it, and shows
+whether it used CPU or GPU. Choose a recognizable display name and hardware
+label. Confirm the coordinator is https://squadai-network.pages.dev before
+accepting. The wizard checks admission while paused, with no SSH keys or
+forwarding. Choose `auto` to share when available or `in_game` to stay paused.
+Select background operation and login startup if desired. See
+[background controls](#background-controls) for status, pause and stop commands.
+After setup, the saved private copy is in `prototype/data/node/invite.json`.
+Use `--run` to reconnect interactively or `--background` with saved preferences.
+
+While online the PC makes outbound HTTPS requests for assigned work. A job
+includes the system prompt and the full history of the selected chat. Only
+trusted contributors should run nodes. The client sends text to a fixed local
+Ollama endpoint and returns the answer to the coordinator. It does not expose
+Ollama, accept commands or give the node a chat login. One PC runs each turn.
+Interrupted jobs are held in memory only. Use Retry after a failure.
+
+### Administrator for remote nodes
+
+Use one gateway process, authenticated chats, the fixed pilot model, an 8192
+context, 1024 output tokens and the [private registry](#ubuntu-administrator-enable-scoped-admission-once).
+The public route must forward `POST /api/nodes/poll` and `POST /api/nodes/result`
+with Authorization intact and caching off. Keep the SSH heartbeat route private.
+The pilot URL is pinned in `node_config.py`. Change it on both ends for a different deployment.
+
+On Ubuntu use an existing private output directory owned by the intended
+administrator and a fresh node ID. The output must be outside the repository.
+
+```bash
+sudo python3 /srv/apps/squadai/prototype/approve_node.py --remote example-pc \
+  --output "$HOME/SquadAI-invite-example.json"
+```
+
+Transfer the file privately and remove unnecessary copies. To revoke the
+credential without restarting or affecting SSH nodes run
+
+```bash
+sudo python3 /srv/apps/squadai/prototype/approve_node.py --revoke-remote example-pc
+```
+
+Revocation blocks subsequent job delivery and results. It cannot recall data
+already delivered. A retired node may take 30 seconds to show as offline.
+Use a fresh ID for a replacement device.
+
+## Private LAN or VPN with SSH
+
+### Contributor on Linux or macOS
 
 ```bash
 git clone https://github.com/VitalyRuso/SquadAI.git
@@ -12,7 +88,7 @@ git switch feature/local-ai-chat
 python3 prototype/setup_node.py
 ```
 
-## Contributor: Windows PowerShell
+### Contributor on Windows PowerShell
 
 ```powershell
 git clone https://github.com/VitalyRuso/SquadAI.git
@@ -21,7 +97,7 @@ git switch feature/local-ai-chat
 py -3 prototype/setup_node.py
 ```
 
-The branch must first be published by a maintainer. Python 3.11+, Ollama and the
+For this SSH setup, Python 3.11+, Ollama and the
 OpenSSH client (`ssh` and `ssh-keygen`) are prerequisites. Setup checks them and
 gives installation guidance if missing; it does not install system packages with
 administrator rights. Get [Ollama from its official site](https://ollama.com/download).
@@ -66,7 +142,7 @@ otherwise keep foreground mode. Keep this repository and its `.venv` at their in
 
 If you choose foreground mode, keep the terminal open. Commands there are `status`,
 `auto`, `online`, `in_game` and `quit`; Ctrl+C stops that session. An already-running
-Ollama service is left running. Foreground sessions do not automatically reconnect.
+Ollama service is left running. SSH foreground sessions do not automatically reconnect.
 The same node cannot run a foreground session and a background session together.
 
 ## Background controls
@@ -92,8 +168,8 @@ enabled. Use `--autostart disable` or uninstall the service to prevent that.
 Toggling autostart restarts an active node; it preserves a stopped node's state.
 Uninstalling startup preserves node keys, invitations, models and conversations.
 
-The background process reconnects after SSH/network failures with a backoff of
-2-60 seconds. It never downloads a model or installs dependencies unattended.
+The background process reconnects after SSH or startup failures with a backoff of
+2–60 seconds. HTTPS workers retry failed polls on their heartbeat cycle. It never downloads a model or installs dependencies unattended.
 If it starts its own Ollama, it sets a two-minute model keep-alive to release idle
 memory; a pre-existing Ollama service retains its own configuration. Loading a
 released model adds latency to the first reply. It stops only its own children.
@@ -134,7 +210,7 @@ The node may process other members' prompts. Its owner can inspect that content.
 The node invitation gives no access to anyone's chat API. Never share
 `id_ed25519`, `invite.json` or a copy of the complete `data/node` directory.
 Private files use 0600 on POSIX and a user-only ACL on Windows. The whole `data/`
-directory is excluded from Git. One private key and invitation belong to one PC.
+directory is excluded from Git. Each invitation belongs to one PC. Only SSH mode needs a private key.
 
 ## Ubuntu administrator: enable scoped admission once
 
@@ -164,7 +240,7 @@ must match a registered node ID, its own credential and its exact endpoint.
 Missing or malformed registries fail closed. Atomic registry updates are read
 on each heartbeat; new approvals need no gateway restart.
 
-## Ubuntu administrator: approve each request
+## Ubuntu administrator: approve each SSH request
 
 The administrator needs permission to update both the registry and the target SSH
 user's `authorized_keys`. Example on the current deployment:
@@ -185,10 +261,8 @@ invitations never contain an administrator password or a chat access token.
 
 Return the generated private invitation to that contributor through a trusted
 channel. `--ssh-host` must be reachable **from their PC**, typically a LAN or
-private VPN address. The public chat's Cloudflare HTTPS hostname does not itself
-provide SSH connectivity. A friend in another house needs an established private
-network route first. This wizard neither opens router ports nor enrolls devices in
-a VPN account. Do not publish the server's SSH port to make setup appear to work.
+private VPN address. For a PC without a private route use an [HTTPS invitation](#from-another-home-over-https).
+Do not publish SSH or Ollama to the internet.
 
 To revoke a node, remove its registry entry atomically and remove its dedicated
 key line (identified by the node ID) from `authorized_keys`. Stop its active SSH

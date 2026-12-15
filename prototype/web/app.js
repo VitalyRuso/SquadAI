@@ -243,7 +243,8 @@ async function pollNodes() {
       const status = ['online', 'in_game', 'offline'].includes(node.status) ? node.status : 'offline';
       const pill = el('div', `pill ${status}`); pill.title = `${node.name} · Last seen: ${new Date(node.last_seen).toLocaleString('en-GB')}`;
       const label = status === 'online' ? (node.busy ? 'Online · Busy' : 'Online') : status === 'in_game' ? 'In Game' : 'Offline';
-      pill.append(el('span', 'dot'), el('strong', '', node.gpu_model), el('span', 'pill-status', label)); panel.append(pill);
+      const hardware = node.endpoint_url?.startsWith('pull://') ? `${node.name} · ${node.gpu_model}` : node.gpu_model;
+      pill.append(el('span', 'dot'), el('strong', '', hardware), el('span', 'pill-status', label)); panel.append(pill);
     }
   } catch (error) {
     if (state.authenticated) $('nodes').replaceChildren(el('span', 'muted', 'Cluster status unavailable'));

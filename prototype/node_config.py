@@ -11,6 +11,7 @@ import tempfile
 
 MODEL = "squadai-qwen3.5:9b-8k"
 GATEWAY_PORT = 8766
+PUBLIC_GATEWAY = "https://squadai-network.pages.dev"
 
 
 def load_json(path):
@@ -37,7 +38,7 @@ def public_key(value):
 
 
 def validate_request(value):
-    if (type(value.get("version")) is not int or value["version"] != 1
+    if (type(value.get("version")) is not int or value["version"] not in (1, 2)
             or not isinstance(value.get("node_id"), str)
             or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", value["node_id"])):
         raise ValueError("Invalid request version or node ID.")
@@ -47,16 +48,24 @@ def validate_request(value):
             raise ValueError(f"Invalid {key}.")
     if value.get("model") != MODEL:
         raise ValueError(f"This pilot requires {MODEL}.")
-    public_key(value.get("public_key", ""))
+    if value["version"] == 1:
+        public_key(value.get("public_key", ""))
     return value
 
 
 def validate_invite(value, request):
     validate_request(request)
-    if (type(value.get("version")) is not int or value["version"] != 1 or value.get("node_id") != request["node_id"]
-            or public_key(value.get("public_key", "")) != public_key(request["public_key"])
-            or value.get("model") != MODEL):
+    if not isinstance(value.get("worker_token"), str) or not re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", value["worker_token"]):
+        raise ValueError("Invalid node credential.")
+    if (type(value.get("version")) is not int or value["version"] != request["version"]
+            or value.get("node_id") != request["node_id"] or value.get("model") != MODEL):
         raise ValueError("The invitation belongs to another node or model.")
+    if value["version"] == 2:
+        if value.get("gateway") != PUBLIC_GATEWAY:
+            raise ValueError("Unexpected remote coordinator.")
+        return value
+    if public_key(value.get("public_key", "")) != public_key(request["public_key"]):
+        raise ValueError("The invitation belongs to another node key.")
     if not isinstance(value.get("ssh_host"), str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}", value["ssh_host"]):
         raise ValueError("Invalid SSH hostname. Use an IP address or DNS name without a URL.")
     if not isinstance(value.get("ssh_user"), str) or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", value["ssh_user"]):
@@ -65,8 +74,6 @@ def validate_invite(value, request):
         port = value.get(key)
         if type(port) is not int or not (1 if key == "ssh_port" else 1024) <= port <= 65535:
             raise ValueError(f"Invalid {key}.")
-    if not isinstance(value.get("worker_token"), str) or not re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", value["worker_token"]):
-        raise ValueError("Invalid node credential.")
     public_key(value.get("host_key", ""))
     return value
 

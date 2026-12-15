@@ -6,6 +6,7 @@ import ipaddress
 import json
 import logging
 import os
+import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -65,13 +66,24 @@ class BodyLimitMiddleware:
         await self.app(scope, replay, send)
 
 
-class Heartbeat(BaseModel):
+class NodeStatus(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     node_id: Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")]
     name: Annotated[str, Field(min_length=1, max_length=100)]
     gpu_model: Annotated[str, Field(min_length=1, max_length=100)]
-    endpoint_url: Annotated[str, Field(min_length=1, max_length=300)]
     status: Literal["online", "in_game"]
+
+
+class Heartbeat(NodeStatus):
+    endpoint_url: Annotated[str, Field(min_length=1, max_length=300)]
+
+
+class NodeResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    node_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]
+    job_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+    content: Annotated[str | None, Field(max_length=32000)]
+    truncated: bool = False
 
 
 class MessageInput(BaseModel):
@@ -218,30 +230,108 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
         errors = [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": "Invalid request.", "errors": errors})
 
+    async def require_node(node_id, authorization):
+        if registry_path is None:
+            raise HTTPException(403, "Individual node credentials are required.")
+        try:
+            raw = await asyncio.to_thread(registry_path.read_text, encoding="utf-8")
+            registry = json.loads(raw)
+            if (not isinstance(registry, dict) or any(not isinstance(value, dict)
+                    or not isinstance(value.get("token"), str) or len(value["token"]) < 32
+                    or not isinstance(value.get("endpoint_url"), str) for value in registry.values())):
+                raise ValueError("Invalid node credential registry")
+            credential = registry.get(node_id)
+        except (OSError, ValueError):
+            raise HTTPException(503, "Node admission registry is unavailable.") from None
+        if credential is None or not authenticate(credential["token"], authorization):
+            raise HTTPException(401, "Invalid node credential.", headers={"WWW-Authenticate": "Bearer"})
+        return credential["endpoint_url"]
+
     @app.post("/api/nodes/heartbeat")
     async def heartbeat(payload: Heartbeat, authorization: Annotated[str | None, Header()] = None):
         if registry_path is not None:
-            try:
-                # Read atomically replaced credentials each time so revocation needs no restart.
-                raw = await asyncio.to_thread(registry_path.read_text, encoding="utf-8")
-                registry = json.loads(raw)
-                if (not isinstance(registry, dict) or any(not isinstance(value, dict)
-                        or not isinstance(value.get("token"), str) or len(value["token"]) < 32
-                        or not isinstance(value.get("endpoint_url"), str) for value in registry.values())):
-                    raise ValueError("Invalid node credential registry")
-                credential = registry.get(payload.node_id)
-            except (OSError, ValueError):
-                raise HTTPException(503, "Node admission registry is unavailable.") from None
-            if credential is None or not authenticate(credential["token"], authorization):
-                raise HTTPException(401, "Invalid node credential.", headers={"WWW-Authenticate": "Bearer"})
-            endpoint = validate_endpoint(payload.endpoint_url, allowed_hosts)
-            if endpoint != credential["endpoint_url"]:
+            endpoint = await require_node(payload.node_id, authorization)
+            if validate_endpoint(payload.endpoint_url, allowed_hosts) != endpoint:
                 raise HTTPException(403, "This credential is not authorized for that inference endpoint.")
         elif not authenticate(worker_token, authorization):
             raise HTTPException(401, "Invalid worker token.", headers={"WWW-Authenticate": "Bearer"})
         data = payload.model_dump()
         data["endpoint_url"] = validate_endpoint(data["endpoint_url"], allowed_hosts)
         return await asyncio.to_thread(db.heartbeat, data)
+
+    # One gateway process and one reservation per node. A restart discards pending jobs.
+    jobs = {}
+    waiting = {}
+
+    async def require_remote(node_id, authorization):
+        if await require_node(node_id, authorization) != f"pull://{node_id}":
+            raise HTTPException(403, "This credential cannot collect remote jobs.")
+        if not model_override or not (users or chat_token):
+            raise HTTPException(503, "Remote nodes require a fixed model and authenticated chats.")
+
+    @app.post("/api/nodes/poll")
+    async def poll(payload: NodeStatus, authorization: Annotated[str | None, Header()] = None):
+        key = payload.node_id
+        await require_remote(key, authorization)
+        await asyncio.to_thread(db.heartbeat, {**payload.model_dump(), "endpoint_url": f"pull://{key}"})
+        if payload.status != "online":
+            if key in waiting:
+                waiting[key].set()
+            job = jobs.get(key)
+            if job and not job["claimed"] and not job["reply"].done():
+                job["reply"].set_result(None)
+                job["claimed"] = True
+            return Response(status_code=204)
+        if key in waiting:
+            raise HTTPException(409, "A poll is already active for this device.")
+        event = waiting[key] = asyncio.Event()
+        try:
+            if key not in jobs or jobs[key]["claimed"]:
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=7)
+                except TimeoutError:
+                    return Response(status_code=204)
+            # The invitation may have been revoked during the wait.
+            try:
+                await require_remote(key, authorization)
+            except HTTPException:
+                job = jobs.get(key)
+                if job and not job["claimed"] and not job["reply"].done():
+                    job["reply"].set_result(None)
+                raise
+            job = jobs.get(key)
+            if not job or job["claimed"] or job["reply"].done():
+                return Response(status_code=204)
+            job["claimed"] = True
+            return job["request"]
+        finally:
+            del waiting[key]
+
+    @app.post("/api/nodes/result", status_code=204)
+    async def result(payload: NodeResult, authorization: Annotated[str | None, Header()] = None):
+        await require_remote(payload.node_id, authorization)
+        job = jobs.get(payload.node_id)
+        if (not job or not job["claimed"] or payload.job_id != job["request"]["job_id"]
+                or job["reply"].done()):
+            raise HTTPException(409, "This job is no longer active.")
+        job["reply"].set_result(payload)
+        return Response(status_code=204)
+
+    async def remote_completion(key, body):
+        reply = asyncio.get_running_loop().create_future()
+        jobs[key] = {"request": {"job_id": secrets.token_hex(16), **body}, "reply": reply, "claimed": False}
+        try:
+            if key in waiting:
+                waiting[key].set()
+            done, _ = await asyncio.wait([reply], timeout=15)
+            if not done and not jobs[key]["claimed"]:
+                raise HTTPException(503, "Remote node disconnected before accepting the message. Retry shortly.")
+            answer = await reply
+            if not answer or not answer.content or not answer.content.strip():
+                raise HTTPException(502, "Remote node could not generate a reply.")
+            return answer.content, answer.truncated
+        finally:
+            del jobs[key]
 
     @app.get("/api/nodes", dependencies=[Depends(require_chat_access)])
     async def list_nodes(request: Request):
@@ -298,14 +388,18 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
             return node
 
     async def infer(state, node, history, pinned_model):
-        base = validate_endpoint(node["endpoint_url"], allowed_hosts)
+        remote = node["endpoint_url"] == f"pull://{node['node_id']}"
         client = state.client
         try:
             async with asyncio.timeout(inference_timeout):
-                response = await client.get(f"{base}/v1/models")
-                response.raise_for_status()
-                models = [item["id"] for item in response.json().get("data", [])
-                          if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]]
+                if remote:
+                    models = [model_override]
+                else:
+                    base = validate_endpoint(node["endpoint_url"], allowed_hosts)
+                    response = await client.get(f"{base}/v1/models")
+                    response.raise_for_status()
+                    models = [item["id"] for item in response.json().get("data", [])
+                              if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]]
                 model = pinned_model or model_override or next(iter(models), None)
                 if not model or model not in models:
                     raise HTTPException(503, "The model required by this chat is not available on the selected node. No model was substituted.")
@@ -314,20 +408,22 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
                 # shortcut: conservative UTF-8 byte budget for Qwen ChatML; use its exact tokenizer for larger contexts.
                 if context_tokens and sum(len(m["content"].encode("utf-8")) + 64 for m in messages) + max_tokens > context_tokens:
                     raise HTTPException(413, "This chat exceeds the conservative context budget. Start a new chat; no history was silently removed.")
-                response = await client.post(f"{base}/v1/chat/completions", json={
-                    "model": model, "messages": messages,
-                    "stream": False, "max_tokens": max_tokens,
-                    **({"reasoning_effort": reasoning} if reasoning else {}),
-                })
-                response.raise_for_status()
-                result = response.json()
-                if result.get("model", model) != model:
-                    raise ValueError("The inference server returned a different model identifier.")
-                choice = result["choices"][0]
-                content = choice["message"]["content"]
-                if not isinstance(content, str) or not content.strip():
-                    raise ValueError("The inference server returned an empty or unsupported response.")
-                if choice.get("finish_reason") == "length":
+                body = {"model": model, "messages": messages, "stream": False, "max_tokens": max_tokens,
+                        **({"reasoning_effort": reasoning} if reasoning else {})}
+                if remote:
+                    content, truncated = await remote_completion(node["node_id"], body)
+                else:
+                    response = await client.post(f"{base}/v1/chat/completions", json=body)
+                    response.raise_for_status()
+                    result = response.json()
+                    if result.get("model", model) != model:
+                        raise ValueError("The inference server returned a different model identifier.")
+                    choice = result["choices"][0]
+                    content = choice["message"]["content"]
+                    if not isinstance(content, str) or not content.strip():
+                        raise ValueError("The inference server returned an empty or unsupported response.")
+                    truncated = choice.get("finish_reason") == "length"
+                if truncated:
                     content += "\n\n[SquadAI: output limit reached; ask to continue.]"
                 return content, model
         except (TimeoutError, httpx.TimeoutException):

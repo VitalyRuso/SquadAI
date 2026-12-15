@@ -137,12 +137,19 @@ class Worker:
         self.name = required("NODE_NAME")
         self.gpu = required("GPU_MODEL")
         self.local_url = origin(required("LOCAL_LLM_URL"), "LOCAL_LLM_URL")
-        self.endpoint = origin(os.getenv("NODE_ENDPOINT_URL", "").strip() or self.local_url, "NODE_ENDPOINT_URL")
-        loopback = {"localhost", "127.0.0.1", "::1"}
-        endpoint_host = urlsplit(self.endpoint).hostname
-        if (endpoint_host in {"0.0.0.0", "::"}
-                or (endpoint_host in loopback and urlsplit(self.gateway).hostname not in loopback)):
-            raise ValueError("NODE_ENDPOINT_URL must be reachable from the gateway, not a local-only address.")
+        self.remote = os.getenv("NODE_ENDPOINT_URL") == "pull"
+        self.generation = None
+        if self.remote:
+            if not self.gateway.startswith("https://") or self.local_url != "http://127.0.0.1:11434":
+                raise ValueError("Remote nodes require HTTPS and local Ollama on loopback.")
+            self.model = required("LLM_MODEL")
+        else:
+            self.endpoint = origin(os.getenv("NODE_ENDPOINT_URL", "").strip() or self.local_url, "NODE_ENDPOINT_URL")
+            loopback = {"localhost", "127.0.0.1", "::1"}
+            endpoint_host = urlsplit(self.endpoint).hostname
+            if (endpoint_host in {"0.0.0.0", "::"}
+                    or (endpoint_host in loopback and urlsplit(self.gateway).hostname not in loopback)):
+                raise ValueError("NODE_ENDPOINT_URL must be reachable from the gateway, not a local-only address.")
         self.token = required("AUTH_TOKEN")
         self.threshold = float(os.getenv("GPU_THRESHOLD", "35"))
         if not 0 <= self.threshold <= 100:
@@ -180,6 +187,42 @@ class Worker:
             elif command:
                 log.info("Commands: online, in_game, auto, status, quit.")
 
+    def complete_remote(self, job, allowed):
+        result = {"node_id": self.node_id, "job_id": job["job_id"], "content": None}
+        try:
+            if allowed and not self.stop.is_set():
+                messages = job["messages"]
+                limit = job["max_tokens"]
+                if (job["model"] != self.model or type(limit) is not int or not 1 <= limit <= 2048
+                        or not isinstance(messages, list) or not messages
+                        or any(not isinstance(m, dict) or set(m) != {"role", "content"}
+                               or m["role"] not in ("system", "user", "assistant")
+                               or not isinstance(m["content"], str) for m in messages)
+                        or sum(len(m["content"].encode()) + 64 for m in messages) + limit > 8192):
+                    raise ValueError("Invalid job")
+                # Only text goes to local Ollama. Never forward a URL, tools or node credentials.
+                body = {"model": self.model, "messages": messages, "max_tokens": limit,
+                        "stream": False, "reasoning_effort": "none"}
+                with httpx.Client(timeout=90, trust_env=False) as local:
+                    response = local.post(self.local_url + "/v1/chat/completions", json=body)
+                    response.raise_for_status()
+                    data = response.json()
+                    choice = data["choices"][0]
+                    text = choice["message"]["content"]
+                    if data.get("model", self.model) != self.model or not isinstance(text, str) or len(text) > 32000:
+                        raise ValueError("Invalid local reply")
+                    result.update(content=text, truncated=choice.get("finish_reason") == "length")
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            log.warning("Remote job failed (%s).", type(exc).__name__)
+        try:
+            with httpx.Client(timeout=5, trust_env=False) as client:
+                reply = client.post(self.gateway + "/api/nodes/result", json=result,
+                                    headers={"Authorization": "Bearer " + self.token})
+                reply.raise_for_status()
+                log.info("Remote job result accepted.")
+        except httpx.HTTPError as exc:
+            log.warning("Could not deliver job result (%s).", type(exc).__name__)
+
     def run(self, console=True):
         if console:
             threading.Thread(target=self.console, name="worker-console", daemon=True).start()
@@ -215,16 +258,34 @@ class Worker:
                         # A console command arriving during detection takes precedence immediately.
                         if self.mode != mode:
                             continue
-                    payload = {"node_id": self.node_id, "name": self.name, "gpu_model": self.gpu,
-                               "endpoint_url": self.endpoint, "status": status}
+                    payload = {"node_id": self.node_id, "name": self.name, "gpu_model": self.gpu, "status": status}
                     try:
-                        response = client.post(self.gateway + "/api/nodes/heartbeat", json=payload)
+                        if self.remote:
+                            response = client.post(self.gateway + "/api/nodes/poll", json=payload, timeout=9)
+                        else:
+                            payload["endpoint_url"] = self.endpoint
+                            response = client.post(self.gateway + "/api/nodes/heartbeat", json=payload)
                         response.raise_for_status()
+                        if self.remote and response.status_code == 200:
+                            job = response.json()
+                            if not isinstance(job, dict) or not re.fullmatch("[a-f0-9]{32}", str(job.get("job_id"))):
+                                raise ValueError("Invalid job ID")
+                            allowed = (status == "online" and self.mode == mode and not self.wake.is_set()
+                                       and not (self.generation and self.generation.is_alive()))
+                            if allowed:
+                                self.generation = threading.Thread(target=self.complete_remote, args=(job, True), daemon=True)
+                                self.generation.start()
+                            else:
+                                self.complete_remote(job, False)
                         with self.lock:
                             self.last = status
                             self.last_heartbeat = time.monotonic()
                             self.last_error = None
                         log.info("Heartbeat accepted: %s (%s).", status, reason)
+                        if self.remote and status == "online":
+                            continue
+                    except ValueError:
+                        log.warning("Invalid coordinator response. Retrying.")
                     except httpx.HTTPStatusError as exc:
                         with self.lock:
                             self.last = None

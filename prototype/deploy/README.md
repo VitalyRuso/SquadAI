@@ -1,7 +1,8 @@
 # Ubuntu pilot deployment
 
 For new contributors, use the [cross-platform onboarding wizard](../NODE_SETUP.md).
-It generates a public request on the PC and a private invitation after server approval.
+Use an [HTTPS invitation](../NODE_SETUP.md#from-another-home-over-https) for PCs outside the LAN.
+The SSH flow uses a separate public enrollment request.
 
 This is a small trusted-user pilot, not the complete production architecture in
 `docs/`. The gateway serves the existing real chat UI. The root `web/` stays a demo.
@@ -40,8 +41,7 @@ inspect requests routed to their machines.
 
 ## Private connection to a GPU PC
 
-For a first PC behind a different LAN/router, use an SSH connection initiated by
-the PC. This keeps Ollama bound to loopback:
+For manual setup on an existing private network, use an SSH connection initiated by the PC. This keeps Ollama bound to loopback:
 
 ```bash
 ssh -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
@@ -69,8 +69,8 @@ Supervise the SSH tunnel, Ollama and worker with user systemd services. Enable
 user lingering if they should survive logout. Only the tunnel reconnects; failed
 inference remains an explicit chat retry, never an automatic duplicate generation.
 For additional PCs, use the [guided enrollment](../NODE_SETUP.md), which assigns
-a distinct node ID, forwarding port and revocable credential. Remote homes still
-need a reachable private network route.
+a distinct node ID and revocable credential. SSH mode requires a private route.
+HTTPS enrollment requires the individual registry with AUTH_TOKEN empty.
 
 ## Web access
 

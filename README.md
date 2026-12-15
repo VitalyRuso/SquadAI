@@ -6,7 +6,8 @@
 > to run the real chat with Ollama. The root `web/` and `demo/` interfaces still use
 > simulated responses. Multi-user production deployment remains pending.
 
-> **Contribute compute:** run `python3 prototype/setup_node.py` (Windows:
+> **Contribute from another home:** use a [private HTTPS invitation](prototype/NODE_SETUP.md#from-another-home-over-https).
+> For private SSH enrollment run `python3 prototype/setup_node.py` (Windows:
 > `py -3 prototype/setup_node.py`). See [guided node setup](prototype/NODE_SETUP.md)
 > for prerequisites and administrator approval. Cloning the repo never auto-enrolls a PC.
 
