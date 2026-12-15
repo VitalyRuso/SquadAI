@@ -133,6 +133,7 @@ class GatewayTests(unittest.TestCase):
             return self.client.get("/api/nodes", headers=CHAT).json()[0]
         self.assertEqual(read()["metrics"]["gpu"], 0)
         self.assertEqual(read()["responses"], 0)
+        self.slow = True  # Simulate a reply longer than Windows' monotonic clock resolution.
         chat = self.create()
         answer = self.send(chat, content="Hi").json()["assistant_message"]
         self.assertEqual(answer["gpu_model"], node()["gpu_model"])

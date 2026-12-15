@@ -87,7 +87,7 @@ class WorkerTests(unittest.TestCase):
             with patch.dict(worker.os.environ, env):
                 instance = worker.Worker("online")
                 instance.wake.wait = lambda timeout: instance.stop.set()
-                with patch.object(worker.threading.Thread, "start"), patch.object(worker.httpx, "Client",
+                with patch.object(worker, "gpu_sample", return_value=None), patch.object(worker.httpx, "Client",
                         side_effect=lambda **kwargs: real_client(transport=httpx.MockTransport(upstream), **kwargs)):
                     instance.run(console=False)
             self.assertEqual(instance.last, "online" if healthy else None)
@@ -129,7 +129,7 @@ class WorkerTests(unittest.TestCase):
         with patch.dict(worker.os.environ, env):
             instance = worker.Worker("online")
             instance.wake.wait = lambda timeout: instance.stop.set()
-            with patch.object(worker.httpx, "Client",
+            with patch.object(worker, "gpu_sample", return_value=None), patch.object(worker.httpx, "Client",
                     side_effect=lambda **kwargs: real_client(transport=httpx.MockTransport(upstream), **kwargs)):
                 instance.run(console=False)
         self.assertIsNone(instance.last)
