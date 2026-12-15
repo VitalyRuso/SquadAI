@@ -265,3 +265,26 @@ tests. Real Ollama inference and follow-up context were checked on an RTX 5070;
 the Ubuntu gateway and HTTPS chat were exercised from a browser. Windows GPUs,
 additional nodes, queue recovery and full production load remain unvalidated.
 Node.js is used only for optional JavaScript syntax checks, not for deployment.
+
+### Monitor de la red
+
+Open **Monitor** in the top bar. The panel and active chat poll the existing
+authenticated node list every two seconds while visible. A new sensor reading
+can take several seconds. Nodes go offline after 30 seconds without a signal.
+A reservation identifies the assigned PC, even when GPU load triggers a local
+pause. Only the chat owner receives its active chat ID.
+
+Deploy the gateway before updating workers. Run `git pull --ff-only` on
+`feature/local-ai-chat` and restart each worker to enable samples. Old workers
+still serve requests. The gateway holds the latest hardware sample in memory
+and hides it when sharing is paused and no request is running. Signed-in
+members can see system-wide CPU, RAM, GPU, VRAM and temperature where available.
+A single NVIDIA adapter or configured GPU_INDEX supplies its hardware name.
+Other machines may use the contributor's label. Ollama placement is the share
+of the configured model loaded in GPU memory, independent of utilization.
+Connection time starts with the first signal since reconnection or gateway restart.
+
+Successful replies increment per-node counters in the same transaction as the
+message. Deleting a chat keeps the aggregate. Existing replies count only for
+unique node names at migration. Token totals start with the first reported usage.
+The last response rate includes model loading, prompt processing and network time.

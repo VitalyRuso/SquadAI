@@ -66,10 +66,20 @@ class Database:
                     last_seen TEXT NOT NULL
                 );
             """)
-            if "sharing" not in {row[1] for row in db.execute("PRAGMA table_info(nodes)")}:
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
+            if "sharing" not in columns:
                 db.execute("ALTER TABLE nodes ADD COLUMN sharing INTEGER NOT NULL DEFAULT 1")
+            if "responses" not in columns:
+                # Legacy messages stored only a display name. Skip ambiguous matches.
+                db.execute("ALTER TABLE nodes ADD COLUMN responses INTEGER NOT NULL DEFAULT 0")
+                db.execute("""UPDATE nodes SET responses = (SELECT COUNT(*) FROM messages
+                              WHERE role='assistant' AND node_name=nodes.name)
+                              WHERE name IN (SELECT name FROM nodes GROUP BY name HAVING COUNT(*)=1)""")
+                db.execute("ALTER TABLE nodes ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0")
+                db.execute("ALTER TABLE nodes ADD COLUMN last_tps REAL")
             # Existing chats survive upgrading from the original prototype.
-            for table, column in (("messages", "model_name"), ("chats", "model_name")):
+            for table, column in (("messages", "model_name"), ("messages", "gpu_model"), ("chats", "model_name")):
                 if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
             if "owner" not in {row[1] for row in db.execute("PRAGMA table_info(chats)")}:
@@ -106,11 +116,11 @@ class Database:
                 "SELECT * FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,))]
 
     @staticmethod
-    def insert_message(db, chat_id, role, content, node_name=None, model_name=None):
+    def insert_message(db, chat_id, role, content, node_name=None, model_name=None, gpu_model=None):
         message = {"chat_id": chat_id, "role": role, "content": content,
-                   "node_name": node_name, "model_name": model_name, "created_at": utc_now()}
-        cursor = db.execute("""INSERT INTO messages(chat_id, role, content, node_name, model_name, created_at)
-            VALUES (:chat_id, :role, :content, :node_name, :model_name, :created_at)""", message)
+                   "node_name": node_name, "model_name": model_name, "gpu_model": gpu_model, "created_at": utc_now()}
+        cursor = db.execute("""INSERT INTO messages(chat_id, role, content, node_name, model_name, gpu_model, created_at)
+            VALUES (:chat_id, :role, :content, :node_name, :model_name, :gpu_model, :created_at)""", message)
         return {"id": cursor.lastrowid, **message}
 
     def prepare_message(self, chat_id, content, retry, owner="local"):
@@ -140,12 +150,15 @@ class Database:
             self.require_chat(db, chat_id, owner)
             return db.execute("SELECT model_name FROM chats WHERE id = ?", (chat_id,)).fetchone()[0]
 
-    def save_assistant(self, chat_id, content, node_name, model_name, owner="local"):
+    def save_assistant(self, chat_id, content, node, model_name, owner, tokens, elapsed):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self.require_chat(db, chat_id, owner)
             db.execute("UPDATE chats SET model_name = COALESCE(model_name, ?) WHERE id = ?", (model_name, chat_id))
-            return self.insert_message(db, chat_id, "assistant", content, node_name, model_name)
+            rate = round(tokens / elapsed, 1) if tokens and elapsed > 0 else None
+            db.execute("""UPDATE nodes SET responses=responses+1, output_tokens=output_tokens+?,
+                          last_tps=? WHERE node_id=?""", (tokens or 0, rate, node["node_id"]))
+            return self.insert_message(db, chat_id, "assistant", content, node["name"], model_name, node["gpu_model"])
 
     def heartbeat(self, node):
         record = {**node, "last_seen": utc_now()}

@@ -5,13 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>SquadAI · Chat</title>
-  <link rel="stylesheet" href="/style.css?v=2">
-  <script src="/app.js?v=2" defer></script>
+  <link rel="stylesheet" href="/style.css?v=3">
+  <script src="/app.js?v=3" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark" aria-hidden="true">S</span><strong>SquadAI</strong><span class="version">v0.1</span></div>
     <div class="cluster"><span class="cluster-label">Nodos</span><div id="nodes" class="nodes" aria-label="Estado de los nodos"><span class="muted">Conectando…</span></div></div>
+    <button id="monitor" class="quiet" type="button" aria-haspopup="dialog" hidden>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
+      Monitor
+    </button>
     <button id="lock" type="button" class="quiet" title="Cerrar sesión" hidden>Salir</button>
   </header>
   <div class="workspace">
@@ -42,6 +46,15 @@
       </div>
     </main>
   </div>
+  <dialog id="monitor-dialog" aria-labelledby="monitor-title">
+    <div class="monitor-top">
+      <div><h2 id="monitor-title">Monitor de la red</h2><span class="muted" id="monitor-time"></span></div>
+      <form method="dialog"><button class="quiet" aria-label="Cerrar monitor">Cerrar</button></form>
+    </div>
+    <div id="monitor-summary"></div>
+    <div id="monitor-cards"></div>
+    <p class="monitor-notes">GPU y CPU reflejan todo el equipo. La memoria indica uso y capacidad. La velocidad se calcula con los tokens de salida y el tiempo total de la última respuesta, incluida la carga del modelo. Los tokens se cuentan desde la actualización del monitor. Un guion indica que falta la medición.</p>
+  </dialog>
   <dialog id="auth-dialog" aria-labelledby="auth-title">
     <span class="brand-mark" aria-hidden="true">S</span>
     <h2 id="auth-title">Entra en SquadAI</h2>
@@ -69,7 +82,7 @@
     <h2 id="pair-title">Vincular un PC</h2>
     <p>Abre <strong>run.cmd</strong> en Windows o ejecuta <strong>./squadai</strong> en Mac o Linux desde el proyecto. Pega este código en la terminal de ese equipo.</p>
     <output id="pair-code"></output>
-    <p>Válido durante 5 minutos y para un solo uso. Vincula únicamente equipos de confianza. Su propietario puede leer las conversaciones asignadas.</p>
+    <p>Válido durante 5 minutos y para un solo uso. Vincula únicamente equipos de confianza. Su propietario puede leer las conversaciones asignadas. Al compartir, los miembros verán la carga del PC, su memoria, la temperatura de la GPU y su actividad en SquadAI.</p>
     <button id="copy-pair" class="new-chat primary" type="button">Copiar código</button>
     <form method="dialog"><button class="link">Cerrar</button></form>
   </dialog>

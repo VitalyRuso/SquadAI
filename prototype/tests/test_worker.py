@@ -78,6 +78,9 @@ class WorkerTests(unittest.TestCase):
             calls = []
             def upstream(request):
                 calls.append(request)
+                if request.url.path == "/api/ps":
+                    return httpx.Response(200, json={"models": [
+                        {"name": "unrelated", "size": 20}, {"name": "local-model", "size": 10, "size_vram": 6}]})
                 if request.url.port == 11434:
                     return httpx.Response(200, json={"data": [{"id": "local-model"}] if healthy else []})
                 return httpx.Response(200, json={})
@@ -90,10 +93,28 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(instance.last, "online" if healthy else None)
             self.assertEqual(instance.last_error is None, healthy)
             self.assertNotIn("worker-secret", calls[0].headers.get("Authorization", ""))
-            self.assertEqual(len(calls), 2 if healthy else 1)
+            self.assertEqual(len(calls), 3 if healthy else 1)
             if healthy:
-                self.assertEqual(calls[1].headers["Authorization"], "Bearer worker-secret")
-                self.assertEqual(json.loads(calls[1].content)["status"], "online")
+                self.assertNotIn("worker-secret", calls[1].headers.get("Authorization", ""))
+                self.assertEqual(calls[-1].headers["Authorization"], "Bearer worker-secret")
+                payload = json.loads(calls[-1].content)
+                self.assertEqual(payload["status"], "online")
+                self.assertEqual(payload["metrics"]["model_gpu"], 60)
+                self.assertNotIn("unrelated", str(payload))
+                self.assertGreater(payload["metrics"]["ram_total"], 0)
+
+    def test_adapter_metrics_with_optional_temperature_and_multiple_gpus(self):
+        sample = {}
+        with patch.object(worker.shutil, "which", return_value="nvidia-smi"), patch.object(worker, "command_output") as run:
+            run.return_value = "75, RTX 5070, 9000, 12227, 62"
+            self.assertEqual(worker.gpu_sample(sample), 75)
+            self.assertEqual(sample, dict(gpu=75, adapter="RTX 5070", vram_used=9000, vram_total=12227, temperature=62))
+            run.return_value = "0, RTX, [N/A], [N/A], [N/A]"
+            self.assertEqual(worker.gpu_sample({}), 0)
+            run.return_value += "\n50, RTX 2, 300, 2048, 43"
+            sample = {}
+            self.assertEqual(worker.gpu_sample(sample), 50)
+            self.assertEqual(sample, {"gpu": 50})
 
 
     def test_rejected_heartbeat_is_not_reported_as_available(self):

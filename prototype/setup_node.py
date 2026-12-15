@@ -316,6 +316,7 @@ def main():
                 verify_local_model()
             else:
                 print("This node may process other members' prompts and conversation history. Operators of inference PCs can inspect that content.")
+                print("While sharing, members can see system load, memory, GPU temperature and SquadAI activity.")
                 prepare_model()
                 if remote:
                     invite = supplied

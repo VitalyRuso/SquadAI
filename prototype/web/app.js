@@ -24,7 +24,10 @@ function lockSession() {
   state.active = null;
   $('prompt').value = '';
   $('nodes').replaceChildren(el('span', 'muted', 'Bloqueado'));
-  $('lock').hidden = true;
+  $('lock').hidden = $('monitor').hidden = true;
+  $('monitor-dialog').close();
+  $('monitor-summary').replaceChildren(); $('monitor-cards').replaceChildren();
+  $('monitor-time').textContent = '';
   $('my-pcs').hidden = $('settings').hidden = true;
   $('devices').replaceChildren();
   $('pair-dialog').close(); $('admin-dialog').close();
@@ -43,7 +46,8 @@ async function api(path, options = {}) {
   let response;
   try {
     response = await fetch(`/api${path}`, { method: options.method || 'GET', headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body), cache: 'no-store' });
+      body: options.body === undefined ? undefined : JSON.stringify(options.body), cache: 'no-store',
+      signal: path === '/nodes' ? AbortSignal.timeout(8000) : undefined });
   } catch { throw new Error('No se puede conectar al servidor. Comprueba tu conexión.'); }
   if (epoch !== state.epoch) throw new Error('Session changed.');
   if (response.status === 401) {
@@ -54,6 +58,7 @@ async function api(path, options = {}) {
   }
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
+  if (epoch !== state.epoch) throw new Error('Session changed.');
   if (!response.ok) {
     const error = new Error(typeof data?.detail === 'string' ? data.detail : `Request failed (HTTP ${response.status}).`);
     error.status = response.status;
@@ -134,13 +139,14 @@ function renderMessages() {
     const article = el('article', `message ${message.role === 'user' ? 'user' : 'assistant'}`);
     const meta = el('div', 'meta'); meta.append(el('strong', '', message.role === 'user' ? 'Tú' : 'SquadAI'));
     if (message.node_name) meta.append(el('span', 'gpu-tag', message.node_name));
+    if (message.gpu_model && message.gpu_model !== message.node_name) meta.append(el('span', 'gpu-tag', message.gpu_model));
     if (message.model_name) meta.append(el('span', 'gpu-tag', message.model_name));
     const bubble = el('div', 'bubble');
     if (message.role === 'user') bubble.textContent = message.content;
     else markdown(bubble, message.content);
     article.append(meta, bubble); feed.append(article);
   }
-  if (state.busy) feed.append(el('p', 'muted', 'Generando respuesta… La primera vez puede tardar un poco.'));
+  if (state.busy) feed.append(el('p', 'muted generating', 'Generando respuesta… La primera vez puede tardar un poco.'));
   feed.scrollTop = feed.scrollHeight;
   updateControls();
 }
@@ -222,6 +228,7 @@ async function sendMessage(retry = false) {
       $('prompt').value = '';
     }
     renderMessages(); submitted = true;
+    setTimeout(pollNodes, 350);
     const result = await api(`/chats/${encodeURIComponent(state.active)}/message`, { method: 'POST', body: retry ? { retry: true } : { content } });
     state.messages = [...state.messages.slice(0, -1), result.user_message, result.assistant_message];
   } catch (error) { errorMessage = error.message; }
@@ -235,10 +242,98 @@ async function sendMessage(retry = false) {
         if (!retry && submitted && state.messages.at(-1)?.role === 'user') errorMessage += ' Reopen this chat to reconcile its saved history.';
       }
     }
-    state.busy = false; renderChats(); renderMessages(); showNotice(errorMessage);
+    state.busy = false; renderChats(); renderMessages(); showNotice(errorMessage); pollNodes();
     if (!$('prompt').disabled) $('prompt').focus();
   }
 }
+function deviceState(node) {
+  if (node.busy) return node.claimed ? 'Respondiendo' : 'Asignado';
+  if (node.status === 'offline') return 'Sin conexión';
+  if (!node.sharing) return 'En pausa';
+  return node.status === 'in_game' ? 'Pausa local' : 'Disponible';
+}
+
+function duration(seconds) {
+  if (seconds == null) return '—';
+  if (seconds < 60) return seconds + ' s';
+  if (seconds < 3600) return Math.floor(seconds / 60) + ' min';
+  return Math.floor(seconds / 3600) + ' h ' + Math.floor(seconds % 3600 / 60) + ' min';
+}
+
+function stat(label, value) {
+  const box = el('div', 'stat');
+  box.append(el('span', 'muted', label), el('strong', '', value == null ? '—' : String(value)));
+  return box;
+}
+
+function meter(label, used, total = 100) {
+  const box = el('div', 'meter');
+  const present = used != null && total > 0;
+  const gib = mib => (mib / 1024).toLocaleString('es-ES', { maximumFractionDigits: 1 });
+  const value = !present ? '—' : label === 'RAM' || label === 'VRAM' ? gib(used) + ' / ' + gib(total) + ' GiB' : Math.round(used) + ' %';
+  box.append(el('span', '', label), el('strong', '', value));
+  if (present) {
+    const bar = el('progress');
+    bar.setAttribute('aria-label', label);
+    bar.max = total; bar.value = used;
+    box.append(bar);
+  }
+  return box;
+}
+
+function renderMonitor(nodes) {
+  const active = nodes.filter(n => n.busy);
+  const responses = nodes.reduce((sum, n) => sum + n.responses, 0);
+  $('monitor-time').textContent = 'Actualizado a las ' + new Date().toLocaleTimeString('es-ES');
+  $('monitor-summary').replaceChildren(
+    stat('Conectados', nodes.filter(n => n.status !== 'offline').length + ' / ' + nodes.length),
+    stat('En uso', active.length), stat('Respuestas', responses));
+  const cards = $('monitor-cards');
+  cards.replaceChildren();
+  if (!nodes.length) cards.append(el('p', '', 'Aún no hay equipos registrados.'));
+  for (const n of nodes) {
+    const offline = n.status === 'offline';
+    const color = n.busy ? 'busy' : offline ? 'offline' : n.sharing ? n.status : 'in_game';
+    const card = el('section', 'node-card ' + color);
+    const heading = el('div', 'node-heading');
+    const status = el('span', 'node-status');
+    status.append(el('i', 'dot'), document.createTextNode(deviceState(n)));
+    heading.append(el('h3', '', n.name), status);
+    card.append(heading, el('div', 'gpu-name', n.gpu_model));
+    const last = new Date(n.last_seen).toLocaleString('es-ES', {dateStyle: 'short', timeStyle: 'medium'});
+    const timing = n.busy ? (n.active_chat && n.active_chat === state.active ? 'Este chat · ' : 'Solicitud · ') + duration(n.elapsed) :
+      offline ? 'Última señal · ' + last : 'Conectado · ' + duration(n.connected_seconds);
+    card.append(el('div', 'muted timing', timing));
+    const stats = el('div', 'contribution');
+    const share = responses ? ' · ' + Math.round(100 * n.responses / responses) + ' %' : '';
+    stats.append(stat('Respuestas' + share, n.responses), stat('Tokens de salida', n.output_tokens ? n.output_tokens.toLocaleString('es-ES') : null),
+                 stat('Últ. tok/s', n.last_tps?.toLocaleString('es-ES')));
+    card.append(stats);
+    const m = n.metrics;
+    if (m) {
+      const grid = el('div', 'measurements');
+      grid.append(meter('GPU', m.gpu), meter('VRAM', m.vram_used, m.vram_total),
+                  meter('CPU', m.cpu), meter('RAM', m.ram_used, m.ram_total));
+      const info = el('div', 'model-info');
+      const placement = m.model_gpu == null ? '' : m.model_gpu === 0 ? ' · CPU' : ' · ' + m.model_gpu + ' % en GPU';
+      info.append(el('span', '', m.loaded_model ? m.loaded_model + placement : 'Sin modelo detectado'),
+                  el('span', '', m.temperature == null ? 'GPU —' : m.temperature + ' °C'));
+      card.append(grid, info);
+    } else {
+      const reason = offline ? 'Sin señal del equipo' : color === 'in_game' ? 'Mediciones en pausa' : 'Sin mediciones. Actualiza y reinicia el nodo.';
+      card.append(el('div', 'no-sample muted', reason));
+    }
+    cards.append(card);
+  }
+}
+
+$('monitor').onclick = () => {
+  $('monitor-time').textContent = 'Consultando equipos…';
+  $('monitor-summary').replaceChildren(); $('monitor-cards').replaceChildren();
+  $('monitor-dialog').showModal();
+  pollNodes();
+};
+
 function renderDevices(nodes) {
   const panel = $('devices');
   const owned = nodes.filter(n => n.can_control);
@@ -273,8 +368,7 @@ function renderDevices(nodes) {
     button.setAttribute('aria-checked', String(node.sharing));
     button.setAttribute('aria-label', `Compartir cómputo de ${node.name} · ${node.gpu_model}`);
     button.querySelector('strong').textContent = node.name;
-    const label = !node.sharing ? 'En pausa' : node.status === 'offline' ? 'Sin conexión' :
-      node.status === 'in_game' ? 'Pausa local' : node.busy ? 'En uso' : 'Disponible';
+    const label = deviceState(node);
     button.querySelector('small').textContent = `${node.gpu_model} · ${label}`;
     button.title = button.querySelector('small').textContent;
   }
@@ -286,16 +380,28 @@ async function pollNodes() {
   try {
     const nodes = await api('/nodes'); const panel = $('nodes'); panel.replaceChildren();
     renderDevices(nodes);
+    if ($('monitor-dialog').open) renderMonitor(nodes);
+    $('monitor').hidden = false;
+    const pending = $('feed').querySelector('.generating');
+    const current = nodes.find(n => n.busy && n.active_chat && n.active_chat === state.active);
+    if (pending) pending.textContent = current ?
+      [deviceState(current), current.name, current.gpu_model, duration(current.elapsed)].join(' · ') : 'Generando respuesta…';
     if (!nodes.length) panel.append(el('span', 'muted', 'No hay equipos registrados'));
     for (const node of nodes) {
-      const status = node.status === 'offline' ? 'offline' : !node.sharing ? 'in_game' : node.status;
+      const status = node.busy ? 'busy' : node.status === 'offline' ? 'offline' : !node.sharing ? 'in_game' : node.status;
       const pill = el('div', `pill ${status}`); pill.title = `${node.name} · Última conexión: ${new Date(node.last_seen).toLocaleString('en-GB')}`;
-      const label = status === 'online' ? (node.busy ? 'En uso' : 'Online') : status === 'in_game' ? 'En pausa' : 'Offline';
+      const label = node.busy ? deviceState(node) : status === 'online' ? 'Online' : status === 'in_game' ? 'En pausa' : 'Offline';
       const hardware = node.endpoint_url?.startsWith('pull://') ? `${node.name} · ${node.gpu_model}` : node.gpu_model;
       pill.append(el('span', 'dot'), el('strong', '', hardware), el('span', 'pill-status', label)); panel.append(pill);
     }
   } catch (error) {
-    if (state.authenticated) $('nodes').replaceChildren(el('span', 'muted', 'Red no disponible'));
+    if (state.authenticated) {
+      $('nodes').replaceChildren(el('span', 'muted', 'Red no disponible'));
+      $('monitor-time').textContent = 'Conexión perdida. Reintentando…';
+      $('monitor-summary').replaceChildren(); $('monitor-cards').replaceChildren();
+      const pending = $('feed').querySelector('.generating');
+      if (pending) pending.textContent = 'Esperando conexión…';
+    }
   } finally { state.polling = false; }
 }
 async function initialize() {
@@ -425,6 +531,8 @@ $('composer').addEventListener('submit', event => { event.preventDefault(); send
 $('prompt').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('composer').requestSubmit(); } });
 $('retry').addEventListener('click', () => sendMessage(true));
 updateControls(); renderMessages(); initialize();
-setInterval(pollNodes, 5000);
+setInterval(() => { if (!document.hidden && ($('monitor-dialog').open || state.busy)) pollNodes(); }, 2000);
+setInterval(() => { if (!document.hidden && !$('monitor-dialog').open && !state.busy) pollNodes(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollNodes(); });
 // Retry initialization after a startup network failure, but never bypass the token dialog.
 setInterval(() => { if (!state.authenticated && !$('auth-dialog').open && !state.busy) initialize(); }, 5000);

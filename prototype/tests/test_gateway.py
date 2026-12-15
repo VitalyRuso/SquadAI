@@ -49,7 +49,7 @@ class GatewayTests(unittest.TestCase):
                 await asyncio.sleep(.2)
             if self.fail:
                 return httpx.Response(500, json={"error": "Simulated inference failure"})
-            return httpx.Response(200, json={"choices": [{"message": {"content": "Test reply"}}]})
+            return httpx.Response(200, json={"usage": {"completion_tokens": 9}, "choices": [{"message": {"content": "Test reply"}}]})
 
         self.transport = httpx.MockTransport(upstream)
         self.app = create_app(self.db, "worker-secret", "chat-secret", ["192.168.1.101", "192.168.1.102"], self.transport)
@@ -122,11 +122,38 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(len(self.history(chat)), 2)
         self.assertEqual(self.send(chat, retry=True).status_code, 409)
 
+    def test_monitor_samples_counts_and_legacy_worker(self):
+        metrics = {"cpu": 22.5, "gpu": 0, "ram_total": 16000, "ram_used": 2400}
+        def report(sample):
+            return self.client.post("/api/nodes/heartbeat", json={**node(), "metrics": sample}, headers=WORKER)
+        for bad in ({"gpu": 101}, {"cpu": "12"}, {"vram_used": 9, "vram_total": 2}, {"process": "private"}):
+            self.assertEqual(report(bad).status_code, 422)
+        self.assertEqual(report(metrics).status_code, 200)
+        def read():
+            return self.client.get("/api/nodes", headers=CHAT).json()[0]
+        self.assertEqual(read()["metrics"]["gpu"], 0)
+        self.assertEqual(read()["responses"], 0)
+        chat = self.create()
+        answer = self.send(chat, content="Hi").json()["assistant_message"]
+        self.assertEqual(answer["gpu_model"], node()["gpu_model"])
+        self.assertGreater(read()["last_tps"], 0)
+        self.client.delete(f"/api/chats/{chat}", headers=CHAT)
+        self.beat()
+        self.assertIsNone(read()["metrics"])
+        self.assertEqual((read()["responses"], read()["output_tokens"]), (1, 9))
+        report(metrics)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE nodes SET last_seen='2000-01-01T00:00:00+00:00'")
+            db.commit()
+        self.assertIsNone(read()["metrics"])
+        self.assertIsNone(read()["connected_seconds"])
+
     def test_upstream_error_releases_reservation(self):
         self.beat()
         chat = self.create(); self.fail = True
         self.assertEqual(self.send(chat, content="Try again").status_code, 502)
         self.assertFalse(self.client.get("/api/nodes", headers=CHAT).json()[0]["busy"])
+        self.assertEqual(self.client.get("/api/nodes", headers=CHAT).json()[0]["responses"], 0)
         self.fail = False
         self.assertEqual(self.send(chat, retry=True).status_code, 200)
 
@@ -141,6 +168,7 @@ class GatewayTests(unittest.TestCase):
                         break
                     await asyncio.sleep(.005)
                 self.assertTrue(self.calls)
+                self.assertEqual((await client.get("/api/nodes")).json()[0]["active_chat"], first)
                 self.assertEqual((await client.post(f"/api/chats/{first}/message", json={"content": "Overlap"})).status_code, 409)
                 self.assertEqual((await client.delete(f"/api/chats/{first}")).status_code, 409)
                 response = await client.post(f"/api/chats/{second}/message", json={"content": "Second"})
@@ -193,6 +221,24 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(upgraded.get_messages("old")[0]["content"], "Keep me")
         self.assertIsNone(upgraded.get_chat_model("old"))
 
+    def test_monitor_migration_counts_only_unambiguous_historical_names_once(self):
+        from gateway.database import Database
+        old = Path(self.temp.name) / "legacy.sqlite3"
+        with closing(sqlite3.connect(old)) as db:
+            db.executescript("""
+                CREATE TABLE nodes(node_id TEXT PRIMARY KEY, name TEXT, gpu_model TEXT,
+                                   endpoint_url TEXT, status TEXT, last_seen TEXT);
+                INSERT INTO nodes VALUES ('a','PC','GPU','1','online','2000-01-01T00:00:00+00:00'),
+                                         ('b','PC','GPU','2','online','2000-01-01T00:00:00+00:00'),
+                                         ('c','Mac','GPU','3','online','2000-01-01T00:00:00+00:00');
+                CREATE TABLE messages(id INTEGER PRIMARY KEY, chat_id TEXT, role TEXT, node_name TEXT);
+                INSERT INTO messages VALUES (1,'chat','assistant','Mac'), (2,'chat','assistant','PC');
+            """)
+        db = Database(old)
+        db.initialize()
+        db.initialize()
+        self.assertEqual({n["node_id"]: n["responses"] for n in db.list_nodes()}, {"a": 0, "b": 0, "c": 1})
+
     def test_context_limit_keeps_history_and_makes_no_inference_call(self):
         with patch.dict(os.environ, {"CONTEXT_TOKENS": "4096", "MAX_OUTPUT_TOKENS": "1024"}):
             app = create_app(self.db, "worker-secret", "chat-secret", ["192.168.1.101"],
@@ -229,6 +275,10 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(client.post("/api/nodes/heartbeat", headers=alice, json=node()).status_code, 401)
             self.assertEqual(client.get("/api/chats").status_code, 401)
             client.post("/api/nodes/heartbeat", headers=WORKER, json=node())
+            app.state.reservations["gpu-1"] = ("alice", chat, 0)
+            self.assertEqual(client.get("/api/nodes", headers=alice).json()[0]["active_chat"], chat)
+            self.assertIsNone(client.get("/api/nodes", headers=bob).json()[0]["active_chat"])
+            app.state.reservations.clear()
             self.assertEqual(client.post(f"/api/chats/{chat}/message", headers=alice, json={"content": "My chat"}).status_code, 200)
             self.assertEqual(len(client.get(f"/api/chats/{chat}/messages", headers=alice).json()), 2)
             self.assertEqual(client.get(f"/api/chats/{chat}/messages", headers=bob).status_code, 404)

@@ -81,13 +81,14 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(job["model"], MODEL)
             self.assertEqual(job["messages"][-1], {"role": "user", "content": "Hi"})
             self.assertEqual(client.get("/api/nodes", headers=CHAT).json()[0]["busy"], True)
-            result = {"node_id": "remote", "content": "Hello", "job_id": job["job_id"]}
+            result = {"node_id": "remote", "content": "Hello", "completion_tokens": 7, "job_id": job["job_id"]}
             self.assertEqual(client.post(RESULT, headers=CHAT, json=result).status_code, 401)
             self.assertEqual(client.post(RESULT, headers={"Authorization": "Bearer " + "b" * 43},
                                          json={**result, "node_id": "other"}).status_code, 409)
             self.assertEqual(client.post(RESULT, headers=AUTH, json={**result, "job_id": "f"*32}).status_code, 409)
             self.assertEqual(client.post(RESULT, headers=AUTH, json=result).status_code, 204)
             answer = turn.result().json()["assistant_message"]
+            self.assertEqual(client.get("/api/nodes", headers=CHAT).json()[0]["output_tokens"], 7)
             self.assertEqual((answer["node_name"], answer["model_name"], answer["content"]), ("Test PC", MODEL, "Hello"))
             self.assertEqual(client.post(RESULT, headers=AUTH, json=result).status_code, 409)
 
@@ -149,7 +150,7 @@ class RemoteTests(unittest.TestCase):
                 self.assertEqual(str(request.url), "http://127.0.0.1:11434/v1/chat/completions")
                 self.assertNotIn("authorization", request.headers)
                 self.assertNotIn("tools", json.loads(request.content))
-                return httpx.Response(200, json={"model": MODEL, "choices": [{"message": {"content": "ok"}}]})
+                return httpx.Response(200, json={"model": MODEL, "usage": {"completion_tokens": 1}, "choices": [{"message": {"content": "ok"}}]})
             self.assertEqual(str(request.url), PUBLIC_GATEWAY + RESULT)
             self.assertEqual(request.headers["Authorization"], AUTH["Authorization"])
             return httpx.Response(204)
@@ -162,6 +163,7 @@ class RemoteTests(unittest.TestCase):
             instance = worker.Worker("online")
             instance.complete_remote(job, True)
             self.assertEqual(json.loads(calls[-1].content)["content"], "ok")
+            self.assertEqual(json.loads(calls[-1].content)["completion_tokens"], 1)
             for bad in ({"model": "other"}, {"max_tokens": 999999}, {"messages": [{"role": "user", "content": []}]}):
                 instance.complete_remote({**job, **bad}, True)
                 self.assertIsNone(json.loads(calls[-1].content)["content"])

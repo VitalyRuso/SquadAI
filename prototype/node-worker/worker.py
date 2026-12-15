@@ -1,6 +1,7 @@
 """Node worker: advertise local inference availability with optional GPU/game detection."""
 
 import argparse
+import csv
 import json
 import logging
 import os
@@ -38,7 +39,7 @@ def command_output(args, timeout=3):
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
 
 
-def nvidia_usage():
+def nvidia_usage(metrics=None):
     binary = shutil.which("nvidia-smi")
     if not binary:
         candidate = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe"
@@ -46,13 +47,22 @@ def nvidia_usage():
             binary = str(candidate)
     if not binary:
         return None
-    args = [binary, "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"]
+    args = [binary, "--query-gpu=utilization.gpu,name,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits"]
     if os.getenv("GPU_INDEX", "").strip():
         args += ["--id=" + os.environ["GPU_INDEX"].strip()]
     try:
-        values = [float(line.strip()) for line in command_output(args, 2).splitlines() if line.strip()]
-        return max(values) if values else None
-    except (OSError, subprocess.SubprocessError, ValueError):
+        rows = list(csv.reader(command_output(args, 2).splitlines(), skipinitialspace=True))
+        # Multiple adapters: keep the busiest load for game detection, never guess which ran Ollama.
+        if len(rows) == 1 and metrics is not None:
+            _, name, used, total, temp = rows[0]
+            if name and name != "[N/A]":
+                metrics["adapter"] = name[:100]
+            if used.isdigit() and total.isdigit() and 0 <= int(used) <= int(total) and int(total):
+                metrics.update(vram_used=int(used), vram_total=int(total))
+            if temp.isdigit() and int(temp) <= 200:
+                metrics["temperature"] = int(temp)
+        return max((float(row[0]) for row in rows if row), default=None)
+    except (OSError, subprocess.SubprocessError, ValueError, csv.Error):
         return None
 
 
@@ -95,13 +105,45 @@ def running_game(game_names):
         return None
 
 
-def auto_status(game_names, threshold):
+def gpu_sample(metrics):
+    usage = nvidia_usage(metrics)
+    if usage is None:
+        usage = windows_gpu_usage()
+    if usage is not None and 0 <= usage <= 100:
+        metrics["gpu"] = usage
+        return usage
+    return None
+
+
+def system_sample(metrics, client, url):
+    try:
+        memory = psutil.virtual_memory()
+        metrics.update(cpu=psutil.cpu_percent(), ram_total=memory.total >> 20,
+                       ram_used=(memory.total - memory.available) >> 20)
+    except (OSError, psutil.Error):
+        pass
+    model = os.getenv("LLM_MODEL", "")
+    if url != "http://127.0.0.1:11434" or not 1 <= len(model) <= 150:
+        return
+    try:
+        response = client.get(url + "/api/ps", headers={"Authorization": ""}, timeout=1)
+        response.raise_for_status()
+        for item in response.json()["models"]:
+            if item.get("name") == model or item.get("model") == model:
+                metrics["loaded_model"] = model
+                size, vram = item.get("size"), item.get("size_vram")
+                if type(size) is int and type(vram) is int and size > 0 and 0 <= vram <= size:
+                    metrics["model_gpu"] = round(100 * vram / size, 1)
+                break
+    except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
+        pass  # Optional Ollama telemetry must never prevent a heartbeat.
+
+
+def auto_status(game_names, threshold, metrics=None):
     game = running_game(game_names)
     if game is True:
         return "in_game", "Game process detected"
-    usage = nvidia_usage()
-    if usage is None:
-        usage = windows_gpu_usage()
+    usage = gpu_sample(metrics if metrics is not None else {})
     if usage is not None:
         return ("in_game" if usage > threshold else "online"), f"GPU utilization: {usage:.1f}%"
     if game is False:
@@ -212,6 +254,10 @@ class Worker:
                     if data.get("model", self.model) != self.model or not isinstance(text, str) or len(text) > 32000:
                         raise ValueError("Invalid local reply")
                     result.update(content=text, truncated=choice.get("finish_reason") == "length")
+                    usage = data.get("usage")
+                    tokens = usage.get("completion_tokens") if isinstance(usage, dict) else None
+                    if type(tokens) is int and 0 <= tokens <= limit:
+                        result["completion_tokens"] = tokens
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
             log.warning("Remote job failed (%s).", type(exc).__name__)
         try:
@@ -236,7 +282,10 @@ class Worker:
                     with self.lock:
                         self.wake.clear()
                         mode = self.mode
-                    status, reason = auto_status(self.game_names, self.threshold) if mode == "auto" else (mode, "Manual override")
+                    metrics = {}
+                    status, reason = auto_status(self.game_names, self.threshold, metrics) if mode == "auto" else (mode, "Manual override")
+                    if mode == "online":
+                        gpu_sample(metrics)
                     if status == "online":
                         try:
                             key = os.getenv("LLM_API_KEY", "")
@@ -258,7 +307,11 @@ class Worker:
                         # A console command arriving during detection takes precedence immediately.
                         if self.mode != mode:
                             continue
-                    payload = {"node_id": self.node_id, "name": self.name, "gpu_model": self.gpu, "status": status}
+                    if mode != "in_game":
+                        system_sample(metrics, client, self.local_url)
+                    payload = {"node_id": self.node_id, "name": self.name, "status": status,
+                               "gpu_model": metrics.pop("adapter", self.gpu), "metrics": metrics or None}
+                    delay = HEARTBEAT_SECONDS
                     try:
                         if self.remote:
                             response = client.post(self.gateway + "/api/nodes/poll", json=payload, timeout=9)
@@ -266,6 +319,10 @@ class Worker:
                             payload["endpoint_url"] = self.endpoint
                             response = client.post(self.gateway + "/api/nodes/heartbeat", json=payload)
                         response.raise_for_status()
+                        if not self.remote:
+                            delay = 2 if response.json().get("busy") else 5
+                        elif self.generation and self.generation.is_alive():
+                            delay = 2
                         if self.remote and response.status_code == 200:
                             job = response.json()
                             if not isinstance(job, dict) or not re.fullmatch("[a-f0-9]{32}", str(job.get("job_id"))):
@@ -296,7 +353,7 @@ class Worker:
                             self.last = None
                             self.last_error = "Gateway unreachable"
                         log.warning("Gateway unreachable (%s); retrying.", type(exc).__name__)
-                    self.wake.wait(max(0, HEARTBEAT_SECONDS - (time.monotonic() - started)))
+                    self.wake.wait(max(0, delay - (time.monotonic() - started)))
             except KeyboardInterrupt:
                 self.stop.set()
             finally:
