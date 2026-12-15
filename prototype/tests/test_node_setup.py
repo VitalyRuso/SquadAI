@@ -69,13 +69,14 @@ class NodeSetupTests(unittest.TestCase):
 
     def test_ssh_arguments_pin_host_and_bind_both_forwardings_to_loopback(self):
         command = ssh_command(invite(), self.root, 19000)
+        directory = self.root.resolve()  # Windows TEMP can use a short path such as RUNNER~1.
         self.assertIn("127.0.0.1:19000:127.0.0.1:8766", command)
         self.assertIn("127.0.0.1:11436:127.0.0.1:11434", command)
         self.assertIn("StrictHostKeyChecking=yes", command)
         self.assertIn("BatchMode=yes", command)
-        self.assertIn(str(self.root / "id_ed25519"), command)
+        self.assertIn(str(directory / "id_ed25519"), command)
         self.assertEqual(command[-1], "192.168.1.10")
-        self.assertIn(f'UserKnownHostsFile="{(self.root / "known_hosts").as_posix()}"', command)
+        self.assertIn(f'UserKnownHostsFile="{(directory / "known_hosts").as_posix()}"', command)
 
     def test_prerequisites_accept_supported_platforms_without_installing_anything(self):
         with patch.object(setup_node.shutil, "which", return_value="/tool"):
