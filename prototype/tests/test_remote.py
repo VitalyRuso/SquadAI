@@ -76,7 +76,10 @@ class RemoteTests(unittest.TestCase):
         chat = client.post("/api/chats", headers=CHAT).json()["id"]
         with ThreadPoolExecutor(2) as pool:
             poll = self.start_poll(client, pool)
-            turn = pool.submit(client.post, f"/api/chats/{chat}/message", headers=CHAT, json={"content": "Hi"})
+            client.post("/api/nodes/heartbeat", headers={"Authorization": "Bearer " + "c"*43},
+                        json={**NODE, "node_id": "home", "name": "Z Local", "endpoint_url": "http://127.0.0.1:11435"}).raise_for_status()
+            turn = pool.submit(client.post, f"/api/chats/{chat}/message", headers=CHAT,
+                               json={"content": "Hi", "node_id": "remote"})
             job = poll.result(timeout=3).json()
             self.assertEqual(job["model"], MODEL)
             self.assertEqual(job["messages"][-1], {"role": "user", "content": "Hi"})

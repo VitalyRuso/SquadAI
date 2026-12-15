@@ -288,3 +288,13 @@ Successful replies increment per-node counters in the same transaction as the
 message. Deleting a chat keeps the aggregate. Existing replies count only for
 unique node names at migration. Token totals start with the first reported usage.
 The last response rate includes model loading, prompt processing and network time.
+
+### Responder con
+
+Choose a PC in the chat composer or leave **Automático** to use the scheduler.
+Sending or retrying saves this choice for that chat only. The assigned PC
+receives the chat history. Use a new chat for a private hardware test.
+`POST /api/chats/{chat_id}/message` accepts a registered `node_id` for direct
+selection or JSON `null` for automatic routing. Omitting it keeps the saved
+choice. A paused, offline, busy or missing target returns 503 and keeps the
+turn pending. Retry after it returns, or explicitly select another PC.

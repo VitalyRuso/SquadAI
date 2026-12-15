@@ -79,7 +79,8 @@ class Database:
                 db.execute("ALTER TABLE nodes ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0")
                 db.execute("ALTER TABLE nodes ADD COLUMN last_tps REAL")
             # Existing chats survive upgrading from the original prototype.
-            for table, column in (("messages", "model_name"), ("messages", "gpu_model"), ("chats", "model_name")):
+            for table, column in (("messages", "model_name"), ("messages", "gpu_model"), ("chats", "model_name"),
+                                  ("chats", "preferred_node_id")):
                 if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
             if "owner" not in {row[1] for row in db.execute("PRAGMA table_info(chats)")}:
@@ -123,17 +124,22 @@ class Database:
             VALUES (:chat_id, :role, :content, :node_name, :model_name, :gpu_model, :created_at)""", message)
         return {"id": cursor.lastrowid, **message}
 
-    def prepare_message(self, chat_id, content, retry, owner="local"):
+    def prepare_message(self, chat_id, content, retry, owner="local", node_id=...):
         """Save a new user turn or reuse an unanswered turn, returning a stable history."""
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self.require_chat(db, chat_id, owner)
+            # Omission keeps the previous choice on retry. Explicit null restores automatic routing.
+            if node_id is ...:
+                node_id = db.execute("SELECT preferred_node_id FROM chats WHERE id=?", (chat_id,)).fetchone()[0]
+            else:
+                db.execute("UPDATE chats SET preferred_node_id=? WHERE id=?", (node_id, chat_id))
             history = [dict(row) for row in db.execute(
                 "SELECT * FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,))]
             if retry:
                 if not history or history[-1]["role"] != "user":
                     raise PendingMessageError("There is no unanswered message to retry.")
-                return history[-1], history
+                return history[-1], history, node_id
             if history and history[-1]["role"] == "user":
                 raise PendingMessageError("Retry the unanswered message before sending a new one.")
             message = self.insert_message(db, chat_id, "user", content)
@@ -143,7 +149,7 @@ class Database:
                     title = title[:47].rstrip() + "…"
                 db.execute("UPDATE chats SET title = ? WHERE id = ?", (title, chat_id))
             history.append(message)
-            return message, history
+            return message, history, node_id
 
     def get_chat_model(self, chat_id, owner="local"):
         with self.connect() as db:

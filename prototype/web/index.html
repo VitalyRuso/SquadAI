@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>SquadAI · Chat</title>
-  <link rel="stylesheet" href="/style.css?v=3">
-  <script src="/app.js?v=3" defer></script>
+  <link rel="stylesheet" href="/style.css?v=4">
+  <script src="/app.js?v=4" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -40,9 +40,15 @@
         <form id="composer" class="composer">
           <label for="prompt" class="sr-only">Mensaje</label>
           <textarea id="prompt" rows="2" maxlength="32000" placeholder="Escribe a SquadAI…" required></textarea>
+          <div class="target-picker">
+            <label for="target">Responder con</label>
+            <select id="target" aria-describedby="target-hint" disabled>
+              <option value="">Automático</option>
+            </select>
+          </div>
           <button id="send" class="send" type="submit" aria-label="Enviar mensaje">↑</button>
         </form>
-        <div class="composer-hint">Enter para enviar · Mayús + Enter para otra línea <span>El nodo asignado recibe el historial del chat.</span></div>
+        <div class="composer-hint"><span>Enter para enviar · Mayús + Enter para otra línea</span><span id="target-hint" role="status">El equipo elegido recibe el historial del chat.</span></div>
       </div>
     </main>
   </div>

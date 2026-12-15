@@ -68,6 +68,7 @@ class BodyLimitMiddleware:
         await self.app(scope, replay, send)
 
 
+NodeId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]
 Percent = Annotated[float, Field(ge=0, le=100)]
 MemoryMiB = Annotated[int, Field(ge=0, le=2**31)]
 
@@ -94,7 +95,7 @@ class Metrics(BaseModel):
 
 class NodeStatus(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    node_id: Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")]
+    node_id: NodeId
     name: Annotated[str, Field(min_length=1, max_length=100)]
     gpu_model: Annotated[str, Field(min_length=1, max_length=100)]
     status: Literal["online", "in_game"]
@@ -107,7 +108,7 @@ class Heartbeat(NodeStatus):
 
 class NodeResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    node_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]
+    node_id: NodeId
     job_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
     content: Annotated[str | None, Field(max_length=32000)]
     truncated: bool = False
@@ -127,6 +128,7 @@ class MessageInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: Annotated[str | None, Field(max_length=32000)] = None
     retry: bool = False
+    node_id: NodeId | None = None
 
     @model_validator(mode="after")
     def validate_turn(self):
@@ -483,13 +485,18 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
     async def messages(chat_id: str, owner: str = Depends(require_chat_access)):
         return await asyncio.to_thread(db.get_messages, chat_id, owner)
 
-    async def reserve_node(state, owner, chat_id):
+    async def reserve_node(state, owner, chat_id, node_id):
         async with state.scheduler_lock:
             nodes = await asyncio.to_thread(db.list_nodes)
+            if node_id is not None:
+                nodes = [n for n in nodes if n["node_id"] == node_id]
             online = [n for n in nodes if n["status"] == "online" and n["sharing"]]
             available = [n for n in online if n["node_id"] not in state.reservations
                          and n["endpoint_url"] not in state.reserved_endpoints]
             if not available:
+                if node_id is not None:
+                    reason = "ocupado" if online else "en pausa o sin conexión"
+                    raise HTTPException(503, f"El equipo elegido está {reason}. Espera o elige otro y pulsa Reintentar.")
                 message = ("All online GPUs are currently processing requests. Retry shortly." if online else
                            "All GPUs are paused, In Game or Offline. Retry when a node is Online.")
                 raise HTTPException(503, message, headers={"Retry-After": "10"})
@@ -557,10 +564,12 @@ def create_app(database_path=None, worker_token=None, chat_token=None, allowed_h
         state.chat_locks.add(chat_id)
         node = None
         try:
-            user_message, history = await asyncio.to_thread(db.prepare_message, chat_id, payload.content, payload.retry, owner)
+            user_message, history, target = await asyncio.to_thread(
+                db.prepare_message, chat_id, payload.content, payload.retry, owner,
+                payload.node_id if "node_id" in payload.model_fields_set else ...)
             if sum(len(m["content"]) for m in history) > max_history_chars:
                 raise HTTPException(413, "Conversation history exceeds the configured limit. Start a new chat.")
-            node = await reserve_node(state, owner, chat_id)
+            node = await reserve_node(state, owner, chat_id, target)
             started = time.monotonic()
             pinned_model = await asyncio.to_thread(db.get_chat_model, chat_id, owner)
             content, model, tokens = await infer(state, node, history, pinned_model)

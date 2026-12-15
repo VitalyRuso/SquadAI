@@ -97,6 +97,8 @@ class AccessTests(unittest.TestCase):
         self.assertFalse(node["sharing"])
         chat = client.post("/api/chats", headers=BOB).json()["id"]
         self.assertEqual(client.post(f"/api/chats/{chat}/message", headers=BOB, json={"content":"hi"}).status_code, 503)
+        self.assertEqual(client.post(f"/api/chats/{chat}/message", headers=BOB,
+                                     json={"retry": True, "node_id": "home"}).status_code, 503)
         client.put(path, headers=ADMIN, json={"enabled": True}).raise_for_status()
         self.assertTrue(client.get("/api/nodes", headers=BOB).json()[0]["sharing"])
 

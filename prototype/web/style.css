@@ -1,10 +1,10 @@
 :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: #101115; color: #e9e9ef; font-size: 15px; --border: #282a33; --muted: #9a9ba8; --accent: #a6a4ff; }
 * { box-sizing: border-box; }
 body { margin: 0; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
-button, input, textarea { font: inherit; }
+button, input, textarea, select { font: inherit; }
 button { cursor: pointer; color: inherit; }
 button:disabled, textarea:disabled { opacity: .48; cursor: not-allowed; }
-button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 [hidden] { display: none !important; }
 .topbar { min-height: 65px; padding: 12px 22px; display: flex; align-items: center; gap: 24px; border-bottom: 1px solid var(--border); background: #15161b; }
 .brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; letter-spacing: -.4px; }
@@ -63,9 +63,14 @@ h1 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; min-width: 0; overfl
 pre { margin: 0; padding: 14px; overflow-x: auto; }
 pre code { background: none !important; padding: 0 !important; white-space: pre; }
 .composer-area { padding: 10px max(24px, calc((100% - 780px) / 2)) 18px; background: #101115; }
-.composer { display: flex; align-items: flex-end; border: 1px solid #393b4a; border-radius: 14px; background: #1a1b22; padding: 12px; gap: 10px; }
+.composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border: 1px solid #393b4a; border-radius: 14px; background: #1a1b22; padding: 12px; gap: 10px; }
 .composer:focus-within { border-color: #7774be; }
-textarea { flex: 1; min-width: 0; resize: vertical; max-height: 180px; min-height: 46px; border: 0; outline: none !important; background: transparent; color: #e9e9ef; padding: 5px; line-height: 1.5; }
+textarea { grid-column: 1 / -1; width: 100%; min-width: 0; resize: vertical; max-height: 180px; min-height: 46px; border: 0; outline: none !important; background: transparent; color: #e9e9ef; padding: 5px; line-height: 1.5; }
+.target-picker { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+#target { min-width: 0; max-width: 100%; text-overflow: ellipsis; cursor: pointer; border: 1px solid #44435e; border-radius: 8px; padding: 7px 10px; background: #27263b; color: #d7d6ff; }
+#target:disabled { cursor: default; }
+#target option:disabled { color: #aaaaba; }
+#target-hint.blocked { color: #f0c482; }
 .send { border: 0; border-radius: 10px; width: 38px; height: 38px; background: #a6a4ff; color: #16162b; font-size: 24px; font-weight: 700; }
 .send:hover { background: #c4c2ff; }
 .composer-hint { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 11px; color: var(--muted); }
@@ -80,7 +85,7 @@ dialog input { display: block; width: 100%; background: #101115; border: 1px sol
 @media (max-width: 720px) {
   .topbar { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
   .cluster { order: 3; width: 100%; flex-basis: 100%; }
-  .cluster-label, .header-label, .composer-hint span { display: none; }
+  .cluster-label, .header-label, .composer-hint span:first-child { display: none; }
   .sidebar { display: none; position: absolute; z-index: 4; left: 0; top: 0; bottom: 0; width: min(280px, 85vw); box-shadow: 12px 0 30px #0008; }
   .workspace { position: relative; }
   .sidebar.open { display: flex; }
@@ -88,6 +93,8 @@ dialog input { display: block; width: 100%; background: #101115; border: 1px sol
   .chat-header { padding: 12px; }
   .feed { padding: 18px 14px; }
   .composer-area { padding: 8px 12px 12px; }
+  .target-picker { gap: 6px; font-size: 12px; }
+  #target { padding: 7px 4px; }
 }
 
 dialog .brand-mark { margin-bottom: 18px; width: 40px; height: 40px; font-size: 20px; }

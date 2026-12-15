@@ -31,6 +31,7 @@ class GatewayTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.db = Path(self.temp.name) / "test.sqlite3"
         self.calls = []
+        self.hosts = []
         self.fail = False
         self.slow = False
         self.models = ["test-model"]
@@ -44,6 +45,7 @@ class GatewayTests(unittest.TestCase):
             import json
             if request.url.path == "/v1/models":
                 return httpx.Response(200, json={"data": [{"id": model} for model in self.models]})
+            self.hosts.append(request.url.host)
             self.calls.append(json.loads(request.content))
             if self.slow:
                 await asyncio.sleep(.2)
@@ -178,6 +180,40 @@ class GatewayTests(unittest.TestCase):
         self.client.portal.call(concurrent)
         self.assertEqual(len(self.history(first)), 2)
         self.assertEqual(len(self.history(second)), 1)
+
+    def test_select_node_per_chat_and_return_to_auto(self):
+        # Both PCs have the same display name. Route using authenticated node IDs.
+        self.beat()
+        self.beat(node_id="gpu-2", ip="192.168.1.102")
+        chat = self.create()
+        self.assertEqual(self.send(chat, content="Hi", node_id="http://bad").status_code, 422)
+        self.assertEqual(self.send(chat, content="One", node_id="gpu-2").status_code, 200)
+        self.assertEqual(self.client.get("/api/chats", headers=CHAT).json()[0]["preferred_node_id"], "gpu-2")
+        self.assertEqual(self.send(self.create(), content="Other").status_code, 200)
+        self.assertEqual(self.send(chat, content="Two").status_code, 200)
+        self.assertEqual(self.send(chat, content="Auto", node_id=None).status_code, 200)
+        self.assertEqual(self.hosts, ["192.168.1.102", "192.168.1.101"] * 2)
+        self.assertTrue(all(c["preferred_node_id"] is None for c in self.client.get("/api/chats", headers=CHAT).json()))
+
+    def test_selected_node_unavailable_never_falls_back_including_retry(self):
+        self.beat()
+        self.beat(node_id="gpu-2", ip="192.168.1.102", status="in_game")
+        chat = self.create()
+        self.assertEqual(self.send(chat, content="Private", node_id="gpu-2").status_code, 503)
+        self.assertEqual(self.send(chat, retry=True).status_code, 503)
+        self.beat(node_id="gpu-2", ip="192.168.1.102")
+        self.app.state.reserved_endpoints.add("http://192.168.1.102:8080")
+        self.assertEqual(self.send(chat, retry=True).status_code, 503)
+        self.app.state.reserved_endpoints.clear()
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE nodes SET last_seen='2000-01-01T00:00:00+00:00' WHERE node_id='gpu-2'")
+            db.commit()
+        self.assertEqual(self.send(chat, retry=True).status_code, 503)
+        self.assertEqual(self.send(chat, retry=True, node_id="missing").status_code, 503)
+        self.assertFalse(self.calls)
+        self.assertEqual(self.send(chat, retry=True, node_id="gpu-1").status_code, 200)
+        self.assertEqual(self.hosts, ["192.168.1.101"])
+        self.assertEqual(len(self.history(chat)), 2)
 
     def test_round_robin_and_invalid_input(self):
         self.beat(); self.beat(node_id="gpu-2", ip="192.168.1.102")

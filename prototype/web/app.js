@@ -2,7 +2,7 @@
 
 // Model output is untrusted. Render Markdown with DOM nodes, never innerHTML.
 const $ = id => document.getElementById(id);
-const state = { chats: [], active: null, messages: [], busy: false, token: '', epoch: 0, authenticated: false, polling: false };
+const state = { nodes: [], target: '', chats: [], active: null, messages: [], busy: false, token: '', epoch: 0, authenticated: false, polling: false };
 try { state.token = sessionStorage.getItem('squadai.token') || ''; } catch { /* Storage may be disabled. */ }
 
 function el(tag, className = '', text = '') {
@@ -19,6 +19,7 @@ function lockSession() {
   state.epoch++;
   state.authenticated = false;
   state.token = '';
+  state.nodes = []; state.target = '';
   state.chats = [];
   state.messages = [];
   state.active = null;
@@ -157,20 +158,57 @@ function renderChats() {
     const row = el('div', `chat-row${state.active === chat.id ? ' active' : ''}`);
     const select = el('button', 'chat-select', chat.title); select.type = 'button'; select.title = chat.title;
     if (state.active === chat.id) select.setAttribute('aria-current', 'page');
-    select.disabled = state.busy; select.addEventListener('click', () => selectChat(chat.id));
+    select.disabled = state.busy; select.addEventListener('click', () => selectChat(chat));
     const remove = el('button', 'delete', '×'); remove.type = 'button'; remove.setAttribute('aria-label', `Eliminar ${chat.title}`);
     remove.disabled = state.busy; remove.addEventListener('click', () => deleteChat(chat.id));
     row.append(select, remove); $('chats').append(row);
   }
   $('chat-title').textContent = state.chats.find(chat => chat.id === state.active)?.title || 'Nuevo chat';
 }
+function canAnswer(node) {
+  return node && node.status === 'online' && node.sharing && !node.busy;
+}
+function targetUnavailable() {
+  return state.target && !canAnswer(state.nodes.find(n => n.node_id === state.target));
+}
+
+function renderTargets() {
+  const picker = $('target');
+  const ids = new Set(state.nodes.map(n => n.node_id));
+  if (state.target) ids.add(state.target);
+  for (const option of [...picker.options]) {
+    if (option.value && !ids.has(option.value)) option.remove();
+  }
+  for (const id of ids) {
+    const node = state.nodes.find(n => n.node_id === id);
+    let option = [...picker.options].find(o => o.value === id);
+    if (!option) { option = new Option('', id); picker.add(option); }
+    const duplicate = node && state.nodes.some(n => n.node_id !== id && n.name === node.name);
+    const name = duplicate ? node.name + ' (' + id + ')' : node?.name;
+    const label = node ? [name, node.gpu_model, deviceState(node)].join(' · ') : 'Equipo no disponible';
+    if (option.text !== label) option.text = label;
+    option.disabled = !canAnswer(node);
+  }
+  if (picker.value !== state.target) picker.value = state.target;
+}
+$('target').onchange = () => {
+  state.target = $('target').value;
+  showNotice(); updateControls();
+};
+
 function updateControls() {
+  renderTargets();
+  const blocked = Boolean(!state.busy && targetUnavailable());
+  $('target').disabled = state.busy || !state.authenticated;
+  $('target-hint').classList.toggle('blocked', blocked);
+  const hint = blocked ? 'Este equipo no está disponible. Espera o elige otro.' : 'El equipo elegido recibe el historial del chat.';
+  if ($('target-hint').textContent !== hint) $('target-hint').textContent = hint;
   const pending = state.messages.at(-1)?.role === 'user';
   $('prompt').disabled = state.busy || pending || !state.authenticated;
-  $('send').disabled = state.busy || pending || !state.authenticated;
+  $('send').disabled = state.busy || pending || !state.authenticated || blocked;
   $('new-chat').disabled = state.busy || !state.authenticated;
   $('retry-area').hidden = !pending || state.busy;
-  $('retry').disabled = state.busy || !state.authenticated;
+  $('retry').disabled = state.busy || !state.authenticated || blocked;
   $('lock').disabled = state.busy;
 }
 function closeSidebar() { $('sidebar').classList.remove('open'); $('menu').setAttribute('aria-expanded', 'false'); }
@@ -181,11 +219,16 @@ async function refreshMessages() {
   const messages = await api(`/chats/${encodeURIComponent(chat)}/messages`);
   if (state.active === chat) { state.messages = messages; renderMessages(); }
 }
-async function selectChat(id) {
+async function openChat(chat) {
+  state.target = chat.preferred_node_id || '';
+  state.active = chat.id; state.messages = [];
+  renderChats(); renderMessages();
+  await refreshMessages();
+}
+async function selectChat(chat) {
   if (state.busy) return;
-  state.active = id; state.messages = []; showNotice(); closeSidebar();
-  state.busy = true; renderChats(); renderMessages();
-  try { await refreshMessages(); }
+  state.busy = true; showNotice(); closeSidebar();
+  try { await openChat(chat); }
   catch (error) { showNotice(error.message); }
   finally { state.busy = false; renderChats(); renderMessages(); }
 }
@@ -198,7 +241,7 @@ async function createChat() {
 async function newChat() {
   if (state.busy) return;
   state.busy = true; showNotice(); renderChats(); updateControls();
-  try { await createChat(); $('prompt').value = ''; }
+  try { await createChat(); state.target = ''; $('prompt').value = ''; }
   catch (error) { showNotice(error.message); }
   finally { state.busy = false; renderChats(); renderMessages(); $('prompt').focus(); }
 }
@@ -208,14 +251,14 @@ async function deleteChat(id) {
   try {
     await api(`/chats/${encodeURIComponent(id)}`, { method: 'DELETE' });
     state.chats = state.chats.filter(chat => chat.id !== id);
-    if (state.active === id) { state.active = null; state.messages = []; }
+    if (state.active === id) { state.active = null; state.messages = []; state.target = ''; }
     await refreshChats();
-    if (!state.active && state.chats.length) { state.active = state.chats[0].id; await refreshMessages(); }
+    if (!state.active && state.chats.length) await openChat(state.chats[0]);
   } catch (error) { showNotice(error.message); }
   finally { state.busy = false; renderChats(); renderMessages(); }
 }
 async function sendMessage(retry = false) {
-  if (state.busy || !state.authenticated) return;
+  if (state.busy || !state.authenticated || targetUnavailable()) return;
   const content = $('prompt').value.trim();
   if (!retry && (!content || state.messages.at(-1)?.role === 'user')) return;
   state.busy = true; showNotice(); renderChats(); updateControls();
@@ -229,7 +272,9 @@ async function sendMessage(retry = false) {
     }
     renderMessages(); submitted = true;
     setTimeout(pollNodes, 350);
-    const result = await api(`/chats/${encodeURIComponent(state.active)}/message`, { method: 'POST', body: retry ? { retry: true } : { content } });
+    const body = retry ? { retry: true } : { content };
+    body.node_id = state.target || null;
+    const result = await api(`/chats/${encodeURIComponent(state.active)}/message`, { method: 'POST', body });
     state.messages = [...state.messages.slice(0, -1), result.user_message, result.assistant_message];
   } catch (error) { errorMessage = error.message; }
   finally {
@@ -379,6 +424,7 @@ async function pollNodes() {
   state.polling = true;
   try {
     const nodes = await api('/nodes'); const panel = $('nodes'); panel.replaceChildren();
+    state.nodes = nodes; updateControls();
     renderDevices(nodes);
     if ($('monitor-dialog').open) renderMonitor(nodes);
     $('monitor').hidden = false;
@@ -416,7 +462,7 @@ async function initialize() {
     $('runtime').textContent = runtime.configured_model || 'Model selected by the gateway';
     $('runtime').title = `Context: ${runtime.context_tokens || 'server default'} tokens · Output: ${runtime.max_output_tokens} tokens · Tools: none`;
     if ($('auth-dialog').open) $('auth-dialog').close();
-    if (state.chats.length) { state.active = state.chats[0].id; await refreshMessages(); }
+    if (state.chats.length) await openChat(state.chats[0]);
     renderChats(); renderMessages(); await pollNodes();
   } catch (error) {
     if (error.status !== 401) showNotice(error.message);
