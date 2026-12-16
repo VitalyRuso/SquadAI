@@ -31,6 +31,12 @@ def claim(code):
 
 
 def main():
+    if sys.argv[1:] in (["distribuir"], ["aportar"]):
+        import distributed
+        try:
+            return distributed.main(sys.argv[1])
+        except (subprocess.SubprocessError, IndexError, AttributeError) as exc:
+            raise ValueError(f"No se pudo iniciar llama.cpp. {exc}") from exc
     if sys.argv[1:] == ["modelos"]:
         import models
         return models.main()

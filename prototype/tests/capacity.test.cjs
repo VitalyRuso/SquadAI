@@ -21,3 +21,20 @@ test('only actual shared and idle models are ready', () => {
     assert.ok(!estimatePC(item,{...host,...change}).ready);
   }
 });
+test('layer estimate excludes busy and offline GPUs, deducts current usage and never enables a model', () => {
+  const {splitEstimate} = require('../web/capacity.js');
+  const local = {...pc, metrics:{...pc.metrics,vram_used:3*1024}};
+  const virtual = {...pc,virtual:true};
+  const pool = [local,virtual,{...local,busy:true},{...local,sharing:false},{...local,status:'offline'}];
+  assert.deepEqual(splitEstimate(item,pool),{count:2,total:21,missing:1});
+  assert.equal(splitEstimate(item,[...pool, virtual]).missing,0);
+  assert.equal(estimatePC(item,local).ready,false);
+});
+test('a verified group is ready once even when the leader cannot fit the model alone', () => {
+  const group = {...pc, models:['dist-demo:9b']};
+  const source = {...item,source:'demo:9b'};
+  assert.equal(estimatePC(source,group).label,'Distribuido');
+  assert.equal(estimatePC(source,group).ready,true);
+  assert.equal(suggestModel([source],[group]),undefined);
+  assert.equal(estimatePC(source,{...group,busy:true}).ready,false);
+});

@@ -21,7 +21,7 @@ function lockSession() {
   state.token = '';
   state.nodes = []; state.target = ''; state.model = ''; state.defaultModel = '';
   $('catalog-dialog').close(); $('catalog-model').replaceChildren(); $('network-tree').replaceChildren();
-  $('catalog-detail').replaceChildren(); $('suggestion').textContent = ''; $('projection').replaceChildren();
+  $('catalog-detail').replaceChildren(); $('suggestion').textContent = ''; $('projection').replaceChildren(); $('split-info').textContent = '';
   simulations.length = 0; catalogItems = []; capacityKey = '';
   state.chats = [];
   state.messages = [];
@@ -172,6 +172,7 @@ function canAnswer(node) {
   return node && node.status === 'online' && node.sharing && !node.busy;
 }
 function modelLabel(model) {
+  if (model?.startsWith('dist-')) return model.slice(5) + ' · Distribuido';
   return model === 'squadai-qwen3.5:9b-8k' ? 'Qwen3.5 9B · 8K' : model || 'Predeterminado';
 }
 function targetProblem() {
@@ -375,6 +376,16 @@ function renderCapacity() {
   const item = selectedItem();
   if (!item) return;
   const pcs = [...state.nodes, ...simulations];
+  const groups = state.nodes.filter(n => n.models.includes('dist-' + item.source));
+  const group = groups.find(canAnswer) || groups[0];
+  const split = splitEstimate(item, pcs);
+  const gib = n => n.toLocaleString('es-ES', {maximumFractionDigits: 1}) + ' GiB';
+  const projection = split.count < 2 ? 'Se necesitan al menos dos GPU disponibles para estimar la VRAM conjunta.' :
+    split.count + ' GPU · ' + gib(split.total) + ' libres · ' +
+      (split.missing ? 'faltan ' + gib(Math.ceil(split.missing * 10) / 10) : 'memoria estimada suficiente');
+  const summary = group ? group.name + ' · ' + deviceState(group) :
+    (simulations.length ? 'Reparto simulado · ' : 'Reparto estimado · ') + projection;
+  if ($('split-info').textContent !== summary) $('split-info').textContent = summary;
   // Do not replace focused controls on every utilization sample.
   const key = JSON.stringify([item, state.busy, state.target, pcs.map(pc => [pc.name, pc.gpu_model, pc.status,
     pc.sharing, pc.busy, pc.models, pc.metrics?.vram_total, pc.metrics?.ram_total, pc.disk_free_gib])]);
@@ -426,8 +437,9 @@ function renderCapacity() {
   $('projection').replaceChildren(stat('Listos ahora', ready), stat('Tras instalar · con simulación', potential));
   const usable = state.nodes.some(n => (!state.target || n.node_id === state.target) && canAnswer(n) && n.models.includes(item.model));
   $('use-model').disabled = state.busy;
-  $('use-model').textContent = usable ? 'Usar en este chat' : ready ? 'Usar con PC automático' : 'Ver cómo instalar';
-  $('use-model').dataset.action = usable ? 'use' : ready ? 'auto' : 'install';
+  const distributed = !usable && canAnswer(group);
+  $('use-model').textContent = distributed ? 'Usar modelo distribuido' : usable ? 'Usar en este chat' : ready ? 'Usar con PC automático' : 'Ver cómo instalar';
+  $('use-model').dataset.action = distributed ? 'split' : usable ? 'use' : ready ? 'auto' : 'install';
 }
 $('catalog').onclick = async () => {
   $('catalog-dialog').showModal();
@@ -460,8 +472,8 @@ $('use-model').onclick = () => {
     $('install-info').scrollIntoView({block: 'nearest'});
     return;
   }
-  if (action === 'auto') state.target = '';
-  state.model = selectedItem().model;
+  if (action === 'auto' || action === 'split') state.target = '';
+  state.model = action === 'split' ? 'dist-' + selectedItem().source : selectedItem().model;
   $('catalog-dialog').close(); showNotice(); updateControls();
 };
 $('copy-model').onclick = async () => {

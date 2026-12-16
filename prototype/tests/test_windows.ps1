@@ -19,6 +19,11 @@ if ($env:OS -eq 'Windows_NT') {
         Set-Content prototype/launch.py 'import sys; assert sys.argv[1:] == ["modelos"]' -Encoding ASCII
         .\run modelos
         if ($LASTEXITCODE -ne 0) { throw 'Models launcher failed' }
+        foreach ($mode in @('aportar', 'distribuir')) {
+            Set-Content prototype/launch.py "import sys; assert sys.argv[1:] == ['$mode']" -Encoding ASCII
+            .\run $mode
+            if ($LASTEXITCODE -ne 0) { throw 'Distributed launcher failed' }
+        }
     } finally {
         $env:Path = $oldPath
         Pop-Location

@@ -21,6 +21,9 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from gateway.catalog import disk_gib
+from node_config import DIST_PORT
+
+DISTRIBUTED_URL = f"http://127.0.0.1:{DIST_PORT}"
 
 GAME_PROCESSES = {
     "cs2.exe", "valorant-win64-shipping.exe", "fortniteclient-win64-shipping.exe",
@@ -153,6 +156,8 @@ def system_sample(metrics, client, url, models):
                        ram_used=(memory.total - memory.available) >> 20)
     except (OSError, psutil.Error):
         pass
+    if url == DISTRIBUTED_URL and models:
+        metrics["loaded_model"] = models[0]
     if url != "http://127.0.0.1:11434" or not models:
         return
     try:
@@ -216,8 +221,9 @@ class Worker:
         self.models = [self.model] if self.model else []
         self.checked = {}
         if self.remote:
-            if not self.gateway.startswith("https://") or self.local_url != "http://127.0.0.1:11434":
-                raise ValueError("Remote nodes require HTTPS and local Ollama on loopback.")
+            split = self.local_url == DISTRIBUTED_URL and self.model.startswith("dist-")
+            if not self.gateway.startswith("https://") or (self.local_url != "http://127.0.0.1:11434" and not split):
+                raise ValueError("Remote nodes require HTTPS and a supported loopback inference service.")
         else:
             self.endpoint = origin(os.getenv("NODE_ENDPOINT_URL", "").strip() or self.local_url, "NODE_ENDPOINT_URL")
             loopback = {"localhost", "127.0.0.1", "::1"}
@@ -296,9 +302,9 @@ class Worker:
                                or not isinstance(m["content"], str) for m in messages)
                         or sum(len(m["content"].encode()) + 64 for m in messages) + limit > 8192):
                     raise ValueError("Invalid job")
-                # Only text goes to local Ollama. Never forward a URL, tools or node credentials.
+                # Only text goes to the local engine. Never forward a URL, tools or node credentials.
                 body = {"model": model, "messages": messages, "max_tokens": limit, "stream": False}
-                if model == self.model or model.startswith("squadai-qwen3.5:"):
+                if self.local_url != DISTRIBUTED_URL and (model == self.model or model.startswith("squadai-qwen3.5:")):
                     body["reasoning_effort"] = "none"
                 with httpx.Client(timeout=90, trust_env=False) as local:
                     response = local.post(self.local_url + "/v1/chat/completions", json=body)

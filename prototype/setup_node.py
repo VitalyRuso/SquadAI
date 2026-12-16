@@ -188,7 +188,7 @@ def pause_remote(invite, payload):
         connection.close()
 
 
-def connect_node(invite, request, children, log, stop=None):
+def connect_node(invite, request, children, log, stop=None, distributed=False):
     if invite["version"] == 2:
         payload = {"node_id": request["node_id"], "name": request["name"], "gpu_model": request["gpu_label"],
                    "status": "in_game"}
@@ -200,7 +200,7 @@ def connect_node(invite, request, children, log, stop=None):
     host = invite["ssh_host"] if invite["ssh_port"] == 22 else f"[{invite['ssh_host']}]:{invite['ssh_port']}"
     private_write(STATE / "known_hosts", host + " " + public_key(invite["host_key"]) + "\n")
     private_write(STATE / "ssh_config", "")
-    tunnel = subprocess.Popen(ssh_command(invite, STATE, local_port), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    tunnel = subprocess.Popen(ssh_command(invite, STATE, local_port, distributed), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
     children.append(tunnel)
     payload = {"node_id": request["node_id"], "name": request["name"], "gpu_model": request["gpu_label"],
                "endpoint_url": f"http://127.0.0.1:{invite['remote_port']}", "status": "in_game"}

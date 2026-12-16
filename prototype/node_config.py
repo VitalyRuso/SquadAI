@@ -11,6 +11,7 @@ import tempfile
 
 MODEL = "squadai-qwen3.5:9b-8k"
 GATEWAY_PORT = 8766
+DIST_PORT = 11439
 PUBLIC_GATEWAY = "https://squadai-network.pages.dev"
 
 
@@ -109,7 +110,7 @@ def private_write(path, text, owner=None):
         Path(temporary).unlink(missing_ok=True)
 
 
-def ssh_command(invite, directory, local_port):
+def ssh_command(invite, directory, local_port, distributed=False):
     directory = Path(directory).resolve()
     return ["ssh", "-F", str(directory / "ssh_config"), "-NT",
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
@@ -120,5 +121,5 @@ def ssh_command(invite, directory, local_port):
             "-o", f'GlobalKnownHostsFile="{(directory / "ssh_config").as_posix()}"',
             "-i", str(directory / "id_ed25519"), "-p", str(invite["ssh_port"]),
             "-L", f"127.0.0.1:{local_port}:127.0.0.1:{GATEWAY_PORT}",
-            "-R", f"127.0.0.1:{invite['remote_port']}:127.0.0.1:11434",
+            "-R", f"127.0.0.1:{invite['remote_port']}:127.0.0.1:{DIST_PORT if distributed else 11434}",
             "-l", invite["ssh_user"], invite["ssh_host"]]

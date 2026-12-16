@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="dark">
   <title>SquadAI · Chat</title>
   <link rel="stylesheet" href="/style.css?v=5">
-  <script src="/capacity.js?v=5" defer></script>
-  <script src="/app.js?v=5" defer></script>
+  <script src="/capacity.js?v=6" defer></script>
+  <script src="/app.js?v=6" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -77,9 +77,15 @@
           <p>Pega el identificador de Ollama y confirma la descarga. El nodo lo compartirá tras la prueba local.</p>
           <button type="button" class="quiet" id="copy-model">Copiar identificador</button>
         </details>
+        <details>
+          <summary>Repartir un modelo entre PCs</summary>
+          <p>En el equipo auxiliar usa <code>./squadai aportar</code>. En el principal, conecta el túnel SSH y ejecuta <code>./squadai distribuir</code>. En Windows usa <code>.&#92;run</code> en lugar de <code>./squadai</code>.</p>
+          <p>Requiere llama.cpp con RPC en ambos equipos. Sigue <code>prototype/DISTRIBUTED.md</code>. Solo con personas de confianza. Nunca abras el puerto RPC a la red.</p>
+        </details>
       </div>
       <div class="capacity">
         <div id="projection" aria-live="polite"></div>
+        <div id="split-info" class="monitor-notes" aria-live="polite"></div>
         <div class="network-root">Coordinador · SquadAI</div>
         <div id="network-tree"></div>
         <form id="simulate">
@@ -91,7 +97,7 @@
         </form>
       </div>
     </div>
-    <p class="monitor-notes">La proyección cuenta los PCs listos o con capacidad estimada y disco confirmado. Cada respuesta usa un PC. Añadir equipos permite más respuestas simultáneas. Las memorias de varios PCs no se suman. Estimación para 8K de contexto con 2 GiB de margen sobre la descarga, 3 GiB para el sistema si se usa RAM y 1 GiB de margen en disco. La versión de Ollama, los controladores y la carga del equipo pueden cambiar el resultado.</p>
+    <p class="monitor-notes">La proyección cuenta los PCs listos o con capacidad estimada y disco confirmado. Ollama usa un PC por respuesta. El modo distribuido reparte capas entre equipos de confianza mediante túneles SSH. La simulación suma VRAM libre de equipos disponibles, sin garantizar rendimiento ni compatibilidad. Estimación para 8K de contexto con 2 GiB de margen sobre la descarga, 3 GiB para el sistema si se usa RAM y 1 GiB de margen en disco. La versión de Ollama, los controladores y la carga del equipo pueden cambiar el resultado.</p>
   </dialog>
   <dialog id="monitor-dialog" aria-labelledby="monitor-title">
     <div class="monitor-top">

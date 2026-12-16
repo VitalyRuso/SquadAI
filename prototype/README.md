@@ -8,6 +8,8 @@ macOS, with server-approved invitations and per-device credentials. The wizard
 can install optional background operation and login startup, with reconnection,
 manual pause and a battery policy. See [background controls](NODE_SETUP.md#background-controls).
 
+For a model that spans several trusted computers, see [Inferencia distribuida](DISTRIBUTED.md).
+
 ## Local AI trial (this branch)
 
 The runnable chat in this folder connects to a real inference server. The separate
@@ -81,7 +83,7 @@ No public domain or tunnel is configured by the local launcher.
 
 ---
 
-A LAN-first distributed AI chat gateway for a Raspberry Pi and Windows GPU PCs. The gateway stores chats and routes complete conversation histories to one available OpenAI-compatible inference server at a time. GPU workers advertise availability; they do not train models, combine VRAM, or run the inference server themselves.
+A LAN-first distributed AI chat gateway for a Raspberry Pi and Windows GPU PCs. The gateway stores chats and routes complete conversation histories to one available OpenAI-compatible inference server at a time. GPU workers advertise the available inference server. An optional llama.cpp session can split its layers across trusted devices.
 
 ## Requirements
 
@@ -240,7 +242,7 @@ Errors use `{"detail":"English message"}`. HTTP 503 means no GPU is eligible (of
 ## Architecture and operational boundaries
 
 - SQLite uses WAL, foreign keys, parameterized SQL and independent short transactions. Network operations do not hold SQLite transactions open.
-- A single gateway process reserves one inference endpoint per request and distributes requests to least-recently-assigned eligible nodes. Different GPUs can serve different conversations concurrently. One message is handled by one GPU; this is not model sharding or distributed tensor parallelism.
+- A single gateway process reserves one inference endpoint per request and distributes requests to least-recently-assigned eligible nodes. Different GPUs can serve different conversations concurrently. The gateway treats an explicitly configured distributed group as one endpoint.
 - Heartbeats run every 10 seconds, status becomes offline after more than 30 seconds, and the UI polls every 5 seconds. `busy` is independent of the reported status. GPU utilization can classify the worker as In Game during its own inference. New scheduling stops when a node reports In Game, but an already-running request is not interrupted.
 - Workers check the inference model list before advertising online capacity. Failure withholds heartbeats, so status expires within 30 seconds; this is not a continuous health guarantee. A later inference failure produces a recoverable gateway error. After an HTTP timeout or gateway restart, a remote inference server may still be completing an old request; a hard cross-process lease or cancellation protocol is outside v0.1.
 - Every message sends the complete stored conversation. `MAX_HISTORY_CHARS` is a gateway resource guard, not a tokenizer-aware context budget; choose a model with sufficient context, tune the guard, or start a fresh chat. `MAX_OUTPUT_TOKENS` limits requested generation length.

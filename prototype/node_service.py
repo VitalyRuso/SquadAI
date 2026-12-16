@@ -270,6 +270,7 @@ def serve():
     import psutil
     sys.path.insert(0, str(setup.ROOT / "node-worker"))
     from worker import Worker
+    from distributed import active_session, DIST_PORT
     if os.name != "nt":
         os.umask(0o077)
     handler = RotatingFileHandler(setup.STATE / "service.log", maxBytes=1024 * 1024, backupCount=2, encoding="utf-8")
@@ -305,11 +306,17 @@ def serve():
                 try:
                     write_status("connecting", "Preparing local model and private connection")
                     # No download or package installation is permitted in the background.
+                    session = active_session()
                     with open(os.devnull, "w") as sink:
-                        setup.ensure_ollama(children, sink, interactive=False, stop=stop_event)
-                        setup.verify_local_model()
-                        gateway_port, tunnel, payload = setup.connect_node(invite, request, children, sink, stop=stop_event)
+                        if not session:
+                            setup.ensure_ollama(children, sink, interactive=False, stop=stop_event)
+                            setup.verify_local_model()
+                        gateway_port, tunnel, payload = setup.connect_node(
+                            invite, request, children, sink, stop=stop_event, distributed=bool(session))
                     os.environ.update(setup.worker_environment(invite, request, gateway_port))
+                    if session:
+                        os.environ.update(LOCAL_LLM_URL=f"http://127.0.0.1:{DIST_PORT}", LLM_MODEL=session["model"],
+                                          NODE_NAME=request["name"][:52] + " · Distribuido " + session["weights"])
                     worker = Worker("in_game")
                     def run_worker():
                         try:
@@ -322,6 +329,8 @@ def serve():
                     stable_since = connected_at
                     last_status = None
                     while not stop_event.is_set() and (tunnel is None or tunnel.poll() is None) and thread.is_alive():
+                        if active_session() != session:
+                            break
                         value = settings()
                         if time.monotonic() - stable_since >= 30:
                             delay = 2
@@ -342,6 +351,8 @@ def serve():
                             last_status = current
                             connected_at = time.monotonic()
                         stop_event.wait(1)
+                    if active_session() != session:
+                        continue
                     if not stop_event.is_set():
                         raise OSError("Private connection or worker lost; reconnecting")
                 except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
