@@ -126,17 +126,17 @@ Live Provider Verification: Browser checks used a local stub; real OpenAI, Anthr
 6. Keep the Gateway Lightweight: All heavy LLM inference, embeddings, and image workflows run on GPU nodes—never on the Intel gateway PC.
 7. English-First, Multilingual UI: English is the canonical engineering language for code, documentation, logs, API contracts, agent prompts, and GitHub collaboration. The client UI supports English (en), Spanish (es), and Russian (ru) from the first user-facing release, while assistant responses follow the user's selected or detected message language.
 
-Document / Folder,Purpose
-web/,Modular trilingual (EN / ES / RU) mobile-first PWA frontend with AI PC Control & file uploads
-providers/,"Encrypted SQLite provider store, cache invalidation, masking, and connection tester"
-docs/ARCHITECTURE.md,"System components, durable queue, power/WoL policies, network topology, and security"
-docs/LOCALIZATION.md,English-first engineering rules and multilingual client requirements
-docs/AGENTS.md,"Agent specifications, MCP tools, reasoning tiers, and verification quality gates"
-docs/ROADMAP.md,"Development milestones, acceptance tests, and team responsibilities"
-contracts/,Proposed worker/job API contracts and fencing rules
-configs/hardware.example.yaml,"Confirmed hardware inventory, capabilities, and remaining measurements needed"
-SECURITY.md,"Trust model, isolation boundaries, and release blockers"
-CONTRIBUTING.md,"Branches, pull requests, commit standards, and engineering rules"
+Document / Folder	Purpose					
+web/	Modular trilingual (EN / ES / RU) mobile-first PWA frontend with AI PC Control & file uploads					
+providers/	Encrypted SQLite provider store, cache invalidation, masking, and connection tester					
+docs/ARCHITECTURE.md	System components, durable queue, power/WoL policies, network topology, and security					
+docs/LOCALIZATION.md	English-first engineering rules and multilingual client requirements					
+docs/AGENTS.md	Agent specifications, MCP tools, reasoning tiers, and verification quality gates					
+docs/ROADMAP.md	Development milestones, acceptance tests, and team responsibilities					
+contracts/	Proposed worker/job API contracts and fencing rules					
+configs/hardware.example.yaml	Confirmed hardware inventory, capabilities, and remaining measurements needed					
+SECURITY.md	Trust model, isolation boundaries, and release blockers					
+CONTRIBUTING.md	Branches, pull requests, commit standards, and engineering rules					
 
 🚀 Quick Start: Run the Web App, Simulation & Checks
 You can run the modular trilingual PWA frontend, scheduler simulation, and repository checks locally with no GPU required:
